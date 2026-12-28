@@ -154,7 +154,7 @@ export class Rig {
     const hy = j[1], breath = Math.sin(t * 1.5) * 0.008;
     const roll = wk * 0.045 * amp * Math.sin(ph * tau + 0.5) + sh * 0.05, twist = -wk * 0.09 * amp * Math.cos(ph * tau);
     const act = o.act, down = act === Act.Phone ? (o.sit ? 0.5 : 0.42) : 0;
-    this.lean = f(this.lean, (act === Act.Touch ? 0.13 : act === Act.Clerk ? 0.12 : act === Act.Phone ? 0.05 : 0) + wk * 0.035 * pace + old * 1.0 - o.sit * 0.04, 4);
+    this.lean = f(this.lean, (act === Act.Touch ? 0.13 : act === Act.Clerk ? 0.12 : act === Act.Phone ? 0.05 : 0) + wk * 0.035 * pace + old * 0.42 - o.sit * 0.04, 4);
     euler(w[Bone.Hips], old * 0.25 * (1 - st) - st * 0.12, twist, roll);
     const lean = this.lean + breath;
     mul(w[Bone.Spine], w[Bone.Hips], euler(q1, lean * 0.45 + st * 0.12, -twist * 0.9, -roll * 0.9));
@@ -211,7 +211,7 @@ export class Rig {
 
     // ---- face
     this.blinkIn -= dt; if (this.blinkIn < 0) this.blinkIn = 1.6 + 4.2 * Math.abs(Math.sin(t * 9.1 + s * 31)); this.blink = this.blinkIn < 0.16 ? Math.sin((this.blinkIn / 0.16) * Math.PI) : 0; this.blink = Math.max(this.blink, down ? 0.4 : 0.13 + 0.12 * s);
-    this.mouth = damp(this.mouth, o.talking ? Math.max(0, Math.sin(t * 13 + Math.sin(t * 5) * 2)) * (0.35 + 0.65 * Math.abs(Math.sin(t * 1.7))) : 0, 18, dt);
+    this.mouth = damp(this.mouth, o.talking && Math.sin(t * 1.1 + s * 7) > -0.7 ? Math.max(0, Math.sin(t * 19 + Math.sin(t * 5.3 + s * 9) * 2.4)) * (0.14 + 0.3 * Math.abs(Math.sin(t * 2.3 + s * 4))) : 0, 22, dt);
 
     // ---- to the world
     euler(yaw, 0, o.ry, 0);

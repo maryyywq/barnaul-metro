@@ -2,9 +2,11 @@
 import type { Shaft } from '../world/layout';
 import * as THREE from 'three';
 import { glowTexture } from '../gfx/textures';
+import { addLampLight } from '../gfx/lamplight';
 import { pick, type Rng } from '../core/math';
 import { BONES, Opt, loadCast, type Cast, type Model } from './Model';
 import { Act, Rig, type Posed } from './Pose';
+import { setCast } from './Figure';
 
 const CAP = 224;
 /** Palette columns: colours of the parts, then per-person numbers. */
@@ -124,12 +126,12 @@ export class Crowd {
 
   /** Reads the baked people; call once before anybody is spawned. */
   async load(): Promise<void> {
-    this.cast = await loadCast();
+    this.cast = await loadCast(); setCast(this.cast);
     const uniforms = { uPose: { value: this.poseT }, uPal: { value: this.palT }, uSkins: { value: this.cast.skins } };
     const body = new THREE.MeshStandardMaterial({ roughness: 1 }), hair = new THREE.MeshStandardMaterial({ roughness: 0.5, side: THREE.DoubleSide, alphaMap: null });
     for (const [m, isHair] of [[body, false], [hair, true]] as const) {
       m.onBeforeCompile = (s) => {
-        Object.assign(s.uniforms, uniforms, { uHair: { value: this.cast.hair } });
+        addLampLight(s); Object.assign(s.uniforms, uniforms, { uHair: { value: this.cast.hair } });
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VERT)
           .replace('#include <beginnormal_vertex>', 'vec3 pPos, objectNormal; person(pPos, objectNormal);').replace('#include <begin_vertex>', 'vec3 transformed = pPos;');
         s.fragmentShader = isHair
@@ -195,7 +197,7 @@ export class Crowd {
       if (!seen) continue;
       p.rig.update(p, p.lag, this.pose, p.id * BONES * 12); p.lag = 0;
       // The phone comes out with the pose; a bag goes under the seat.
-      this.pal.set([(p.act === Act.Phone ? p.worn | (1 << Opt.Phone) : p.worn) & (p.sit > 0.5 ? ~(1 << Opt.Bag) : -1), p.rig.blink, p.rig.mouth], (p.id * Col.Width + Col.State) * 4);
+      this.pal.set([(p.act === Act.Phone ? p.worn | (1 << Opt.Phone) : p.worn) & (p.sit > 0.5 ? ~((1 << Opt.Bag) | (1 << Opt.Pack)) : -1), p.rig.blink, p.rig.mouth], (p.id * Col.Width + Col.State) * 4);
       const s = this.sets.get(p.model)!; if (d < this.detail) { s.near.add(p.id); s.hair?.add(p.id); } else (d < this.distant ? s.far : s.tiny).add(p.id);
       if (p.shadow && p.sit < 0.5) { e[0] = e[10] = 0.95; e[12] = p.x; e[13] = y + 0.012; e[14] = z; this.shadows.setMatrixAt(ns++, this.m); }
     }
