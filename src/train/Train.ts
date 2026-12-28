@@ -1,6 +1,6 @@
 /** A four-car train: model, doors, colliders, seats and on-board displays. */
 import * as THREE from 'three';
-import { buildCar, buildLeaf, buildLights, CAR_HALF, CAR_PITCH, CARS, DOOR_HALF, DOOR_Z, SEATS, STANDS } from './CarModel';
+import { buildCar, buildLeaf, buildLights, CAR_HALF, CAR_PITCH, CARS, DOOR_HALF, DOOR_Z, DRIVER, NOSE, SEATS, STANDS } from './CarModel';
 import { canvas, canvasTexture } from '../gfx/textures';
 import { DISPLAY, TEXT, fit } from '../gfx/signs';
 import { LINES, STATIONS, terminus, type Dir, type LineId, type StationId } from '../data/network';
@@ -26,20 +26,24 @@ export class Train {
   /** Origin of the track in world space. */
   ox = 0; oy = 0; oz = 0;
   readonly slots: Slot[] = [];
+  /** Chair in the front cab. */
+  readonly cab: Slot = { x: DRIVER.x, z: ((CARS - 1) / 2) * CAR_PITCH + DRIVER.z, ry: 0, sit: true, who: null };
   readonly boxes: Box[] = [];
   private doorBoxes: { b: Box; z: number }[] = [];
   private leaves: THREE.InstancedMesh[] = [];
   private screen: { g: CanvasRenderingContext2D; t: THREE.CanvasTexture; W: number; H: number };
   private route: { g: CanvasRenderingContext2D; t: THREE.CanvasTexture; W: number; H: number };
+  private ticker: { g: CanvasRenderingContext2D; t: THREE.CanvasTexture; W: number; H: number };
   private rel: { x0: number; z0: number; x1: number; z1: number; y0: number; y1: number; b: Box }[] = [];
   private lastDoor = -1;
 
   constructor(readonly line: LineId, readonly dir: Dir) {
     const mk = (W: number, H: number) => { const [c, g] = canvas(W, H); return { g, t: canvasTexture(c), W, H }; };
-    this.screen = mk(1240, 180); this.route = mk(496, 80);
+    this.screen = mk(1240, 180); this.route = mk(496, 80); this.ticker = mk(768, 96);
     const look = {
       screen: new THREE.MeshBasicMaterial({ map: this.screen.t, color: new THREE.Color(1.25, 1.25, 1.25) }),
       route: new THREE.MeshBasicMaterial({ map: this.route.t, color: new THREE.Color(2, 2, 2) }),
+      ticker: new THREE.MeshBasicMaterial({ map: this.ticker.t, color: new THREE.Color(1.5, 1.5, 1.5) }),
     };
     const head = buildCar(line, true, look), mid = buildCar(line, false, look);
     for (let i = 0; i < CARS; i++) {
@@ -87,7 +91,7 @@ export class Train {
       for (const [b0, b1] of [[-6.2, -3], [-1.6, 1.6], [3, 6.2]]) this.wall(Math.min(s * 0.8, a), cz + b0 + 0.14, Math.max(s * 0.8, a), cz + b1 - 0.14, 0, 0.95);
       for (const e of [-1, 1]) if (e !== cab) this.wall(Math.min(s * 0.62, a), cz + e * CAR_HALF - 0.05, Math.max(s * 0.62, a), cz + e * (CAR_HALF + 0.2) + 0.05 * e);
     }
-    if (cab) this.wall(-1.3, cz + Math.min(cab * 7.68, cab * 10.2), 1.3, cz + Math.max(cab * 7.68, cab * 10.2));
+    if (cab) { const e = cab * (CAR_HALF + NOSE + 0.05); this.wall(-1.3, cz + Math.min(cab * 7.68, e), 1.3, cz + Math.max(cab * 7.68, e)); }
     for (const d of DOOR_Z) if (cab === 0 || d * cab < 7) this.wall(-0.02, cz + d - 0.02, 0.02, cz + d + 0.02);
   }
 
@@ -178,6 +182,14 @@ export class Train {
       g.fillStyle = ink;
       parts.forEach((p, k) => { const s = fit(g, p, W * 0.32, parts.length > 1 ? 40 : 52, DISPLAY, 700); g.font = `700 ${s}px ${DISPLAY}`; g.fillText(p, W * 0.655, H * (parts.length > 1 ? 0.55 : 0.64) + k * 44); });
     }
-    t.needsUpdate = true;
+    t.needsUpdate = true; this.drawTicker(next, message);
+  }
+  /** Running text above the passages: the clock, the line and the station take turns. */
+  private drawTicker(next: StationId | null, message: string) {
+    const { g, t, W, H } = this.ticker, d = new Date(), n = Math.floor(d.getTime() / 3000) % 3, clock = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const text = n === 0 || !next ? `${clock}   ${LINES[this.line].name}` : n === 1 ? `${message}: ${STATIONS[next].name}` : 'Не прислоняйтесь к дверям';
+    g.fillStyle = '#050706'; g.fillRect(0, 0, W, H); g.fillStyle = '#7dff8e'; g.textAlign = 'center'; g.textBaseline = 'middle'; const s = fit(g, text, W * 0.95, H * 0.62, TEXT, 700); g.font = `700 ${s}px ${TEXT}`; g.fillText(text, W / 2, H * 0.54);
+    // Dots of the matrix.
+    g.fillStyle = 'rgba(3,5,4,0.55)'; for (let x = 0; x < W; x += 5) g.fillRect(x, 0, 1.6, H); for (let y = 0; y < H; y += 5) g.fillRect(0, y, W, 1.6); t.needsUpdate = true;
   }
 }

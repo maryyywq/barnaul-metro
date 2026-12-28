@@ -13,6 +13,8 @@ export interface Track {
   /** Time in the current state, or time left until the next arrival when away. */
   t: number;
   floor: Floor; warned: boolean; lastTerminal: number;
+  /** Seconds since the last train left. */
+  since: number;
 }
 
 export interface DispatchEvents {
@@ -47,7 +49,7 @@ export class Dispatcher {
       const floor = st.world.floor(0, 0, 0, 0, 0, { surface: 'train' });
       if (!riding) { train.z = START; train.speed = 0; train.door = train.doorTarget = 0; train.setVisible(false); }
       train.ox = h.ox;
-      this.tracks.push({ line: h.line, dir, train, state: riding ? 'arriving' : 'away', t: riding ? 0 : 7 + (dir > 0 ? 0 : 17) + (h.ox ? 9 : 0), floor, warned: false, lastTerminal: 0 });
+      this.tracks.push({ line: h.line, dir, train, state: riding ? 'arriving' : 'away', t: riding ? 0 : 7 + (dir > 0 ? 0 : 17) + (h.ox ? 9 : 0), floor, warned: false, lastTerminal: 0, since: 52 + (dir > 0 ? 19 : 0) + h.line * 11 });
       st.world.dynamic.push(train.boxes);
     }
     for (const t of this.trains()) if (!this.tracks.some((k) => k.train === t)) t.setVisible(false);
@@ -79,7 +81,7 @@ export class Dispatcher {
 
   update(dt: number) {
     for (const k of this.tracks) {
-      const tr = k.train, st = this.station.info, nx = nextStation(k.line, st.id, k.dir);
+      const tr = k.train, st = this.station.info, nx = nextStation(k.line, st.id, k.dir); k.since += dt;
       switch (k.state) {
         case 'away':
           k.t -= dt;
@@ -115,7 +117,7 @@ export class Dispatcher {
           k.t += dt;
           if (k.t > 0.9 && tr.doorTarget === 1) { if (this.ev.blocked(k)) k.t = 0.5; else { tr.doorTarget = 0; this.ev.sound('doors-close', k); } }
           if (tr.doorTarget === 0 && tr.door > 0.1 && this.ev.blocked(k)) { tr.doorTarget = 1; k.t = -1.5; this.ev.sound('doors-open', k); }
-          if (tr.door === 0 && k.t > 3.4) this.set(k, 'departing');
+          if (tr.door === 0 && k.t > 3.4) { this.set(k, 'departing'); k.since = 0; }
           break;
         case 'departing':
           tr.speed = Math.min(VMAX, tr.speed + ACC * dt); tr.z += tr.speed * dt;
