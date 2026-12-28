@@ -4,22 +4,40 @@ import type { P2 } from '../gfx/Builder';
 import raw from '../data/places.json';
 
 export type BlockKind = 'stalin' | 'brick' | 'block' | 'panel' | 'tower' | 'office' | 'mall' | 'plant' | 'izba' | 'shed' | 'church';
+/** A door or a sign on a wall: number of the wall and place along it, 0..1; -1 means the whole house. */
+export interface Door { wall: number; u: number; main: boolean }
+export interface Shop { wall: number; u: number; name: string; kind: string }
 /** One building: outline with outward-facing walls when walked in order, and the number of floors. */
-export interface Block { p: P2[]; kind: BlockKind; floors: number; name?: string; color?: string; cx: number; cz: number; area: number }
-export interface Line { p: P2[]; w: number; foot: boolean }
-export interface Place { blocks: Block[]; roads: Line[]; trams: P2[][]; tracks: P2[][]; water: P2[][]; woods: P2[][]; parks: P2[][]; trees: P2[] }
+export interface Block { p: P2[]; kind: BlockKind; floors: number; name?: string; color?: string; street?: string; number?: string; doors?: Door[]; shops?: Shop[]; cx: number; cz: number; area: number }
+/** clear tells how well a street is cleaned in winter, 0..1. */
+export interface Line { p: P2[]; w: number; foot: boolean; clear: number; name?: string }
+export type FenceKind = 'h' | 'w' | 'g' | 'd' | 'b' | 'c';
+export interface Place {
+  /** Angle from the north of the map to the far end of the avenue, degrees. */
+  turn: number;
+  blocks: Block[]; roads: Line[]; trams: P2[][]; tracks: P2[][]; water: P2[][]; woods: P2[][]; parks: P2[][]; trees: P2[];
+  fences: { kind: FenceKind; p: P2[] }[]; lots: P2[][]; pitches: { kind: 'p' | 't' | 's'; p: P2[] }[]; stops: { x: number; z: number; tram: boolean; name: string }[];
+}
 
-interface RawPlace { b: { k: string; h: number; g: number[]; c?: string; n?: string }[]; r: { w: number; f: number; g: number[] }[]; t: { k: string; g: number[] }[]; w: number[][]; p: { k: string; g: number[] }[]; trees: number[] }
+interface RawBlock { k: string; h: number; g: number[]; c?: string; n?: string; a?: string; e?: number[]; i?: [number, number, string, string][] }
+interface RawPlace { a: number; b: RawBlock[]; r: { w: number; f: number; g: number[]; c?: number; n?: string }[]; t: { k: string; g: number[] }[]; w: number[][]; p: { k: string; g: number[] }[]; f: { k: string; g: number[] }[]; q: number[][]; s: { k: string; g: number[] }[]; o: [number, number, string, string][]; trees: number[] }
 const pairs = (g: number[]): P2[] => Array.from({ length: g.length / 2 }, (_, i) => [g[i * 2] / 10, g[i * 2 + 1] / 10]);
 const signed = (p: P2[]) => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
 
-export function place(id: StationId): Place {
-  const q = (raw as unknown as Record<StationId, RawPlace>)[id];
+function block(b: RawBlock): Block {
+  const p = pairs(b.g), e = b.e ?? [], [street, number] = b.a?.split('|') ?? [];
   return {
-    blocks: q.b.map((b) => { const p = pairs(b.g); return { p, kind: b.k as BlockKind, floors: b.h, name: b.n, color: b.c, cx: p.reduce((s, v) => s + v[0], 0) / p.length, cz: p.reduce((s, v) => s + v[1], 0) / p.length, area: Math.abs(signed(p)) }; }),
-    roads: q.r.map((r) => ({ p: pairs(r.g), w: r.w, foot: !!r.f })),
+    p, kind: b.k as BlockKind, floors: b.h, name: b.n, color: b.c, street, number, area: Math.abs(signed(p)), cx: p.reduce((s, v) => s + v[0], 0) / p.length, cz: p.reduce((s, v) => s + v[1], 0) / p.length,
+    doors: Array.from({ length: e.length / 3 }, (_, i) => ({ wall: e[i * 3], u: e[i * 3 + 1] / 1000, main: !!e[i * 3 + 2] })), shops: (b.i ?? []).map(([wall, u, name, kind]) => ({ wall, u: u / 1000, name, kind })),
+  };
+}
+export function place(id: StationId): Place {
+  const q = (raw as unknown as Record<StationId, RawPlace>)[id], zone = (k: string) => q.p.filter((p) => p.k === k).map((p) => pairs(p.g));
+  return {
+    turn: q.a, blocks: q.b.map(block), roads: q.r.map((r) => ({ p: pairs(r.g), w: r.w, foot: !!r.f, clear: (r.c ?? 0) / 100, name: r.n })),
     trams: chains(q.t.filter((t) => t.k === 't').map((t) => pairs(t.g))).map(bend), tracks: chains(q.t.filter((t) => t.k === 'r').map((t) => pairs(t.g))).map(bend),
-    water: q.w.map(pairs), parks: q.p.filter((p) => p.k === 'p').map((p) => pairs(p.g)), woods: q.p.filter((p) => p.k === 'w').map((p) => pairs(p.g)), trees: pairs(q.trees),
+    water: q.w.map(pairs), parks: zone('p'), woods: zone('w'), trees: pairs(q.trees), lots: q.q.map(pairs),
+    fences: q.f.map((f) => ({ kind: f.k as FenceKind, p: pairs(f.g) })), pitches: q.s.map((t) => ({ kind: t.k as 'p' | 't' | 's', p: pairs(t.g) })), stops: q.o.map(([x, z, k, name]) => ({ x, z, tram: k === 't', name })),
   };
 }
 
@@ -54,6 +72,8 @@ export function frame(p: P2[]): Frame {
   const c = Math.cos(ang), s = Math.sin(ang), u = p.map((q) => q[0] * c + q[1] * s), v = p.map((q) => -q[0] * s + q[1] * c), u0 = Math.min(...u), u1 = Math.max(...u), v0 = Math.min(...v), v1 = Math.max(...v), um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
   return { x: um * c - vm * s, z: um * s + vm * c, ry: -ang, w: u1 - u0, d: v1 - v0 };
 }
+/** Distance from a point to a broken line. */
+export const toLine = (p: P2[], x: number, z: number) => p.reduce((d, v, k) => { if (!k) return d; const [ex, ez] = p[k - 1], m = (v[0] - ex) ** 2 + (v[1] - ez) ** 2 || 1, t = Math.max(0, Math.min(1, ((x - ex) * (v[0] - ex) + (z - ez) * (v[1] - ez)) / m)); return Math.min(d, Math.hypot(ex + (v[0] - ex) * t - x, ez + (v[1] - ez) * t - z)); }, Infinity);
 export function inside(x: number, z: number, p: P2[]): boolean {
   let r = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if (p[i][1] > z !== p[j][1] > z && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) r = !r;
   return r;
