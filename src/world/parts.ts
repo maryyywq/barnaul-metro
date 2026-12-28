@@ -1,7 +1,8 @@
 /** Shared building blocks of the platform halls. */
 import * as THREE from 'three';
 import { Builder, type P2 } from '../gfx/Builder';
-import { M, lamp, steel, darkSteel } from '../gfx/materials';
+import { M, lamp, steel, darkSteel, blackMat } from '../gfx/materials';
+import { DISPLAY, textSign } from '../gfx/signs';
 import type { RectSpec, PointSpec } from '../gfx/LightRig';
 import type { LineId, StationInfo } from '../data/network';
 import type { Rng } from '../core/math';
@@ -90,8 +91,9 @@ export function bench(c: HallCtx, x: number, z: number, style: BenchStyle, len =
       for (let i = 0; i < 3; i++) b.box(steel(), 0, 0.66, -len / 2 + (len * i) / 2 + (i === 0 ? 0.03 : i === 2 ? -0.03 : 0), 0.4, 0.03, 0.05, { bevel: 0.01 });
       for (const s of [-1, 1]) b.box(darkSteel(), 0, 0.21, s * (len / 2 - 0.3), 0.08, 0.42, 0.08);
     } else {
-      b.geo(M('wood', 0xa9713d, { rough: 0.6 }), new THREE.CylinderGeometry(0.25, 0.25, len, 18, 1, false, Math.PI / 2, Math.PI), new THREE.Matrix4().makeRotationX(Math.PI / 2).premultiply(new THREE.Matrix4().makeRotationZ(-Math.PI / 2)).setPosition(0, 0.46, 0), 'world');
-      b.box(M('wood', 0xc99a62, { rough: 0.5 }), 0, 0.455, 0, 0.5, 0.03, len, { bevel: 0.01 });
+      // Half a log, the flat side up.
+      b.shape(M('wood', 0x7d4f2b, { rough: 0.75 }), Array.from({ length: 15 }, (_, i): P2 => [Math.cos(Math.PI * (1 + i / 14)) * 0.26, Math.sin(Math.PI * (1 + i / 14)) * 0.22]), len, 0, 0.45, -len / 2);
+      b.box(M('wood', 0xd0a368, { rough: 0.5 }), 0, 0.455, 0, 0.5, 0.02, len - 0.02, { bevel: 0.008 });
       for (const s of [-1, 1]) b.box(M('stone', 0x6b6f69, { rough: 0.7 }), 0, 0.13, s * (len / 2 - 0.4), 0.42, 0.26, 0.24, { bevel: 0.03 });
     }
   });
@@ -106,11 +108,13 @@ export function bench(c: HallCtx, x: number, z: number, style: BenchStyle, len =
 export function infoPost(c: HallCtx, x: number, z: number) {
   const { b } = c;
   b.box(M(null, 0xf0f2f3, { rough: 0.35 }), x, 1.05, z, 0.36, 2.1, 0.16, { bevel: 0.03 });
+  for (const [t, y] of [['SOS', 1.745], ['ИНФО', 1.29]] as const) { const m = textSign(0.28, 0.12, t, { bg: 'rgba(0,0,0,0)', align: 'center', glow: 1.15, font: DISPLAY, ppm: 420 }); for (const s of [-1, 1]) c.add(s > 0 ? m : new THREE.Mesh(m.geometry, m.material), x, y, z + s * 0.09, s > 0 ? 0 : Math.PI); }
   for (const s of [-1, 1]) {
     b.box(M(null, 0xd3322a, { rough: 0.4 }), x, 1.62, z + s * 0.082, 0.3, 0.42, 0.012, { bevel: 0.005 });
     b.box(M(null, 0x1d5fae, { rough: 0.4 }), x, 1.2, z + s * 0.082, 0.3, 0.3, 0.012, { bevel: 0.005 });
-    b.cyl(steel(), x - 0.07, 1.2, z + s * 0.092, 0.035, 0.035, 0.02, 14, { rx: Math.PI / 2 });
-    b.cyl(M(null, 0xffffff, { rough: 0.3 }), x + 0.07, 1.62, z + s * 0.092, 0.04, 0.04, 0.02, 14, { rx: Math.PI / 2 });
+    b.cyl(steel(), x, 1.14, z + s * 0.092, 0.035, 0.035, 0.02, 18, { rx: Math.PI / 2 });
+    b.cyl(steel(), x, 1.55, z + s * 0.09, 0.062, 0.062, 0.012, 22, { rx: Math.PI / 2 }); b.cyl(M(null, 0xffffff, { rough: 0.3 }), x, 1.55, z + s * 0.098, 0.048, 0.048, 0.02, 20, { rx: Math.PI / 2 });
+    for (let k = 0; k < 5; k++) b.box(blackMat(), x, 0.84 + k * 0.03, z + s * 0.08, 0.17, 0.01, 0.006);
     b.box(lamp(0x7fffb0, 1.5), x, 1.95, z + s * 0.082, 0.2, 0.02, 0.01);
   }
   c.solid(x - 0.2, 0, z - 0.1, x + 0.2, 2, z + 0.1);

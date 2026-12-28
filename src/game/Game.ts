@@ -337,7 +337,7 @@ export class Game implements Host {
     else if (this.zone === 'vest') ui.setTask(p.z > st.layout.gateZ ? 'Эскалатор вниз — к поездам, выход в город — правые турникеты.' : ticket ? 'Приложите билет к турникету слева от будки.' : 'Купите билет в автомате или в кассе.', [['M', 'карта метро']]);
     else ui.setTask(this.zone === 'transfer' ? 'Идите по указателям на другую линию.' : 'Время до поезда — на табло над платформой.', [['M', 'карта метро']]);
     // Departure boards tick once a second.
-    this.boardT -= dt; if (this.boardT <= 0) { this.boardT = 1; const d = new Date(), c = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; for (const t of this.dispatcher.tracks) { st.halls.find((q) => q.line === t.line)!.board(t.dir, this.dispatcher.eta(t), c); if (this.riding === t) this.dispatcher.refresh(t, Math.floor(this.time) % 2 === 0); } }
+    this.boardT -= dt; if (this.boardT <= 0) { this.boardT = 1; const d = new Date(); for (const t of this.dispatcher.tracks) { st.halls.find((q) => q.line === t.line)!.board(t.dir, this.dispatcher.eta(t), d, t.since); if (this.riding === t) this.dispatcher.refresh(t, Math.floor(this.time) % 2 === 0); } }
   }
 
   /** Light, visibility, mirror and sound for the place the camera is in. */

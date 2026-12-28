@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { archPts, type P2 } from '../gfx/Builder';
 import { M, lamp, steel, darkSteel, bronze, gold, blackMat, glass } from '../gfx/materials';
-import { TEXT, fit, nameLetters, panel } from '../gfx/signs';
+import { TEXT, clockFace, fit, nameLetters, panel } from '../gfx/signs';
 import type { StationId } from '../data/network';
 import { SIDES, foliage } from './parts';
 import type { EscStyle } from './Escalators';
@@ -36,7 +36,7 @@ function column(v: Vest, x: number, z: number, r: number, shaft: THREE.Material,
 const title = (v: Vest, color: string, glow = 0, w = 7) => v.add(nameLetters('Барнаульское метро', w, 0.62, color, glow), 0, v.Y + 4.36, v.z1 - 0.05, Math.PI);
 /** Everything one white tube polyline needs. */
 const line3 = (v: Vest, m: THREE.Material, p: V3[], r: number, seg = 6) => { for (let i = 0; i < p.length - 1; i++) v.b.tube(m, p[i], p[i + 1], r, seg); };
-const esc = (o: Partial<EscStyle> & Pick<EscStyle, 'deck'>): EscStyle => ({ vault: M('plaster', 0xf3f1ec, { rough: 0.7 }), clad: M('stone', 0xd8dbdc, { rough: 0.5 }), side: M('metal', 0xb9bec2, { rough: 0.4, metal: 0.85 }), line: lamp(0xfff0da, 4), lamps: 'none', metal: steel(), glow: lamp(0xffe9c9, 3.6), walls: 'posters', ...o });
+const esc = (o: Partial<EscStyle> & Pick<EscStyle, 'deck'>): EscStyle => ({ vault: M('plaster', 0xf3f1ec, { rough: 0.96 }), clad: M('stone', 0xd8dbdc, { rough: 0.5 }), side: M('metal', 0xb9bec2, { rough: 0.4, metal: 0.85 }), line: lamp(0xfff0da, 4), lamps: 'none', metal: steel(), glow: lamp(0xffe9c9, 3.6), walls: 'posters', ...o });
 
 export const VEST_LOOKS: Record<StationId, () => VestLook> = {
   // ---- River station: hull white, sea blue, portholes
@@ -46,7 +46,7 @@ export const VEST_LOOKS: Record<StationId, () => VestLook> = {
       wall: blue, floor: M('granite', 0xaebbc2, { rough: 0.28, mirror: 0.65 }), plinth: M('stone', 0x173a50, { rough: 0.4 }), frame: brass, light: lamp(0xe6f6ff, 3), sign: '#12405f', signInk: '#fff',
       machine: 'modern', machineColor: 0x1b5f8c, desk: { outline: 'round', counter: M('wood', 0xa9713d, { rough: 0.4 }), back: 0xdfeaf0 }, booth: { shape: 'round', body: white, cap: M(null, 0x1b5f8c, { rough: 0.4 }) },
       pass: { tile: M('metroTile', 0xdcebf1, { rough: 0.22 }), band: M('metroTile', 0x2f7ba3, { rough: 0.22 }) },
-      esc: esc({ deck: M('wood', 0xa9713d, { rough: 0.4 }), vault: M('plaster', 0xeaf3f7, { rough: 0.6 }), clad: M('mosaic', 0x2f7ba3, { rough: 0.35 }), line: undefined, ribs: { mat: lamp(0xd6f0ff, 1.7), step: 3.4, depth: 0.05, width: 0.12 }, walls: 'waves', accent: lamp(0x9fdcff, 2.4) }),
+      esc: esc({ deck: M('wood', 0xa9713d, { rough: 0.4 }), vault: M('plaster', 0xeaf3f7, { rough: 0.92 }), clad: M('mosaic', 0x2f7ba3, { rough: 0.35 }), line: undefined, ribs: { mat: lamp(0xd6f0ff, 1.7), step: 3.4, depth: 0.05, width: 0.12 }, walls: 'waves', accent: lamp(0x9fdcff, 2.4) }),
       rig: { sky: 0xeef7ff, rect: 0xf0f8ff },
       build(v) {
         const { b, Y, X, T, z0, z1 } = v; flat(v, M('plaster', 0xdbe9f0, { rough: 0.75, glow: 0.3 }));
@@ -56,7 +56,7 @@ export const VEST_LOOKS: Record<StationId, () => VestLook> = {
         for (const x of [-6.9, 6.9]) for (const z of [-76.5, -87.5, -93.5]) { b.cyl(white, x, (Y + T) / 2, z, 0.24, 0.17, T - Y, 22); b.cyl(red, x, Y + 1.4, z, 0.235, 0.23, 0.5, 22); b.cyl(brass, x, Y + 0.08, z, 0.34, 0.3, 0.16, 24); for (const q of SIDES) b.box(white, x, Y + 3.3, z + q * 0.45, 0.07, 0.07, 0.9); v.solid(x - 0.25, z - 0.25, x + 0.25, z + 0.25, 4); }
         for (const s of SIDES) for (const [o, k] of [[3.35, 0], [3.55, 1.1]] as const) line3(v, brass, Array.from({ length: 50 }, (_, i): V3 => { const z = z0 + ((z1 - z0) * i) / 49; return [s * (X - 0.03), Y + o + 0.1 * Math.sin(z * 0.9 + k), z]; }), 0.022);
         // Lifebuoys.
-        for (const [x, z, ry] of [[-X + 0.09, -81, Math.PI / 2], [X - 0.09, -81.6, Math.PI / 2], [-8.4, z0 + 0.09, 0], [8.4, z0 + 0.09, 0]] as const) { b.torus(M(null, 0xf6f6f2, { rough: 0.6 }), x, Y + 1.9, z, 0.42, 0.095, 36, { ry }); for (let k = 0; k < 4; k++) b.torus(red, x, Y + 1.9, z, 0.42, 0.099, 10, { ry, rz: (k * Math.PI) / 2 + 0.55 }, 0.5); }
+        for (const [x, z, ry, y] of [[-X + 0.09, -81, Math.PI / 2, 1.9], [X - 0.09, -81.6, Math.PI / 2, 1.9], [-8.4, z0 + 0.09, 0, 2.6], [8.4, z0 + 0.09, 0, 2.6]] as const) { b.torus(M(null, 0xf6f6f2, { rough: 0.6 }), x, Y + y, z, 0.42, 0.095, 36, { ry }); for (let k = 0; k < 4; k++) b.torus(red, x, Y + y, z, 0.42, 0.099, 10, { ry, rz: (k * Math.PI) / 2 + 0.55 }, 0.5); }
         // Paddle steamer in a glass case.
         const cz = -90.4; b.box(M('stone', 0x173a50, { rough: 0.4 }), 0, Y + 0.4, cz, 2.7, 0.8, 0.95, { bevel: 0.03 }); b.box(glass(0xd6ebf2, 0.12), 0, Y + 1.32, cz, 2.6, 1.0, 0.85); b.box(brass, 0, Y + 1.84, cz, 2.66, 0.04, 0.91); v.solid(-1.35, cz - 0.48, 1.35, cz + 0.48, 2);
         b.at(0, Y + 0.86, cz, 0, () => { b.shape(M(null, 0x23303a, { rough: 0.4 }), [[-1.02, 0.2], [-0.9, 0], [0.85, 0], [1.14, 0.24]], 0.26, 0, 0, -0.13, { bevel: 0.015 }); b.box(white, -0.05, 0.27, 0, 1.6, 0.13, 0.3, { bevel: 0.01 }); b.box(white, -0.05, 0.42, 0, 1.2, 0.13, 0.26, { bevel: 0.01 }); b.box(white, 0.35, 0.53, 0, 0.26, 0.1, 0.2); b.cyl(blackMat(), -0.12, 0.66, 0, 0.055, 0.05, 0.36, 14); b.cyl(red, -0.12, 0.7, 0, 0.057, 0.055, 0.07, 14); for (const s of SIDES) { b.cyl(red, -0.12, 0.16, s * 0.21, 0.19, 0.19, 0.09, 20, { rx: Math.PI / 2 }); b.box(white, -0.12, 0.28, s * 0.21, 0.42, 0.06, 0.1); } for (let k = 0; k < 11; k++) for (const s of SIDES) b.box(blackMat(), -0.72 + k * 0.135, 0.28, s * 0.151, 0.05, 0.05, 0.004); b.tube(brass, [0.92, 0.2, 0], [0.92, 0.75, 0], 0.008, 5); });
@@ -205,7 +205,7 @@ export const VEST_LOOKS: Record<StationId, () => VestLook> = {
         const bz = -87.2; b.box(blackMat(), 0, Y + 3.18, bz, 6.7, 1.0, 0.2, { bevel: 0.02 }); for (const s of SIDES) b.tube(iron, [s * 2.6, Y + 3.6, bz], [s * 2.6, T - 0.1, bz], 0.03, 6);
         const rows = [['6:12', 'Новосибирск'], ['7:40', 'Бийск'], ['9:05', 'Рубцовск'], ['11:58', 'Москва'], ['14:20', 'Кемерово'], ['16:45', 'Томск']];
         for (const e of SIDES) for (const k of SIDES) v.add(panel(2.55, 0.86, 200, (g: G, W, H) => { g.fillStyle = '#0c0e10'; g.fillRect(0, 0, W, H); rows.slice(k > 0 ? 0 : 3, k > 0 ? 3 : 6).forEach(([t, n], i) => { const y = H * (0.2 + i * 0.3); for (let q = 0; q < 17; q++) { g.fillStyle = '#1d2226'; g.fillRect(W * (0.02 + q * 0.057), y - H * 0.12, W * 0.05, H * 0.24); } g.fillStyle = '#ffd98a'; g.textBaseline = 'middle'; g.font = `700 ${H * 0.2}px ${TEXT}`; g.textAlign = 'left'; g.fillText(t, W * 0.035, y); g.font = `700 ${fit(g, n, W * 0.64, H * 0.2, TEXT, 700)}px ${TEXT}`; g.fillText(n, W * 0.31, y); }); }, { glow: 1.1 }), k * e * 1.98, Y + 3.18, bz + e * 0.105, e > 0 ? 0 : Math.PI);
-        const d = new Date(); for (const e of SIDES) { b.cyl(bronze(), 0, Y + 3.2, bz + e * 0.1, 0.62, 0.62, 0.12, 40, { rx: Math.PI / 2 }); v.add(panel(1.1, 1.1, 220, (g: G, W) => { g.translate(W / 2, W / 2); g.fillStyle = '#fff8e6'; g.beginPath(); g.arc(0, 0, W * 0.49, 0, 7); g.fill(); g.strokeStyle = '#1b1712'; g.lineCap = 'round'; for (let i = 0; i < 12; i++) { g.lineWidth = W * (i % 3 ? 0.018 : 0.035); g.beginPath(); g.moveTo(0, -W * 0.44); g.lineTo(0, -W * 0.37); g.stroke(); g.rotate(Math.PI / 6); } for (const [a, l, w] of [[((d.getHours() % 12) + d.getMinutes() / 60) * (Math.PI / 6), 0.23, 0.05], [(d.getMinutes() * Math.PI) / 30, 0.35, 0.032]]) { g.save(); g.rotate(a); g.lineWidth = W * w; g.beginPath(); g.moveTo(0, W * 0.06); g.lineTo(0, -W * l); g.stroke(); g.restore(); } }, { glow: 1.25, alpha: true }), 0, Y + 3.2, bz + e * 0.172, e > 0 ? 0 : Math.PI); }
+        for (const e of SIDES) { b.cyl(bronze(), 0, Y + 3.2, bz + e * 0.1, 0.62, 0.62, 0.12, 40, { rx: Math.PI / 2 }); v.add(clockFace(1.1, '#fff8e6', '#1b1712', { ppm: 220, glow: 1.25 }), 0, Y + 3.2, bz + e * 0.172, e > 0 ? 0 : Math.PI); }
         // Luggage left by the wall.
         for (const [x, z, w, h, c] of [[-9.2, -96.4, 0.62, 0.46, 0x6b3f22], [-8.55, -96.45, 0.46, 0.6, 0x24564b], [-9.1, -96.4, 0.5, 0.34, 0x8a2f26]] as const) { const y = c === 0x8a2f26 ? 0.64 : h / 2; b.box(M('fabric', c, { rough: 0.6 }), x, Y + y, z, w, h, 0.24, { bevel: 0.03 }); b.box(bronze(), x, Y + y, z + 0.125, w * 0.5, 0.03, 0.01); }
         const dk = M('granite', 0x6b5a48, { rough: 0.28, mirror: 0.6 }); each(-95.5, -84.5, 1.1, (z, i) => { for (const x of [-1.1, 0, 1.1]) if ((i + x / 1.1) % 2 === 0) b.floor(dk, x - 0.55, z - 0.55, x + 0.55, z + 0.55, Y + 0.004); });
@@ -241,7 +241,7 @@ export const VEST_LOOKS: Record<StationId, () => VestLook> = {
       wall: bk, floor: M('granite', 0x2a2d32, { rough: 0.16, mirror: 1 }), plinth: steel(), frame: steel(), light: wl, sign: '#f4f6f8', signInk: '#111317',
       machine: 'totem', machineColor: 0x22262c, desk: { outline: 'rect', counter: steel(), back: 0xffffff, body: glow, roof: bk }, booth: { shape: 'box', body: glow, cap: bk },
       pass: { tile: M(null, 0x1c1f24, { rough: 0.2, env: 1.2 }), band: M(null, 0xf4f6f8, { rough: 0.3, glow: 0.9 }) },
-      esc: esc({ deck: M('metal', 0x2a2e33, { rough: 0.3, metal: 0.8 }), vault: M('plaster', 0x17191d, { rough: 0.7 }), clad: bk, side: M(null, 0x20242a, { rough: 0.15, env: 1.4 }), line: wl, walls: 'waves', accent: rl }),
+      esc: esc({ deck: M('metal', 0x2a2e33, { rough: 0.3, metal: 0.8 }), vault: M('plaster', 0x17191d, { rough: 0.92 }), clad: bk, side: M(null, 0x20242a, { rough: 0.15, env: 1.4 }), line: wl, walls: 'waves', accent: rl }),
       rig: { sky: 0xdfe4ee, ground: 0x5b606c, hemi: 1.25, rect: 0xfff1e0, k: 1.7, exposure: 1.05 },
       build(v) {
         const { b, Y, X, T, z0, z1, r } = v; flat(v, M('plaster', 0x0d0f12, { rough: 0.5 }));
@@ -384,7 +384,7 @@ export const VEST_LOOKS: Record<StationId, () => VestLook> = {
       wall: st, floor: M('granite', 0x2f5547, { rough: 0.2, mirror: 0.9 }), plinth: gd, frame: gd, light: mint, sign: '#0c2c21', signInk: '#c9ffe4',
       machine: 'totem', machineColor: 0x123a2c, desk: { outline: 'hex', counter: M('marble', 0xe6efe8, { rough: 0.2 }), back: 0xbfe3cf, signY: 2.92 }, booth: { shape: 'hex', body: cut[0], cap: gd },
       pass: { tile: M('metroTile', 0x2f6b55, { rough: 0.2 }), band: gd },
-      esc: esc({ deck: M(null, 0x123a2c, { rough: 0.25, env: 1.3 }), vault: M('plaster', 0x1b3a2f, { rough: 0.6 }), clad: st, side: gd, line: undefined, ribs: { mat: mint, step: 2.9, depth: 0.05, width: 0.09 }, lamps: 'stick', metal: gd, glow: lamp(0xc9ffe4, 2.6), walls: 'none' }),
+      esc: esc({ deck: M(null, 0x123a2c, { rough: 0.25, env: 1.3 }), vault: M('plaster', 0x1b3a2f, { rough: 0.92 }), clad: st, side: gd, line: undefined, ribs: { mat: mint, step: 2.9, depth: 0.05, width: 0.09 }, lamps: 'stick', metal: gd, glow: lamp(0xc9ffe4, 2.6), walls: 'none' }),
       rig: { sky: 0xe2fff0, ground: 0x6fa58c, hemi: 1.45, rect: 0xe9fff4, k: 1.6, exposure: 1.0 },
       build(v) {
         const { b, Y, X, T, z0, z1, r } = v, NX = 10, NZ = 11;

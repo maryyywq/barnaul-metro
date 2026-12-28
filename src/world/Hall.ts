@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Builder, archPts, type P2 } from '../gfx/Builder';
 import { M, lamp, steel, darkSteel, blackMat } from '../gfx/materials';
-import { drawBoard, hangingSign, mapPoster, nameLetters, panel, poster, redraw, routeStrip, textSign } from '../gfx/signs';
+import { drawBoard, drawInterval, hangingSign, mapPoster, nameLetters, panel, poster, redraw, routeStrip, textSign } from '../gfx/signs';
 import { STATIONS, headsign, nextStation, type Dir, type LineId, type StationId } from '../data/network';
 import type { World } from '../core/Physics';
 import { hashStr, rng } from '../core/math';
@@ -16,35 +16,39 @@ export interface Hall {
   spec: HallSpec;
   tick: ((t: number, dt: number) => void)[];
   seats: { x: number; z: number; ry: number; taken: boolean }[];
-  /** Update the countdown boards of a track. */
-  board(dir: Dir, eta: string, clock: string): void;
+  /** Update the countdown boards and the interval clock of a track; since: seconds from the last departure. */
+  board(dir: Dir, eta: string, now: Date, since: number): void;
 }
 
-/** Rails, sleepers and the contact rail for one track, between two z values. */
+/** Rails on sleepers set in concrete, the gutter between them and the contact rail for one track, between two z values. */
 export function trackBed(b: Builder, x: number, z0: number, z1: number, wallSide: 1 | -1) {
-  const conc = M('concrete', 0x55585a, { rough: 0.95 }), rail = M('metal', 0x9aa0a4, { rough: 0.35, metal: 0.95 }), slp = M('concrete', 0x3e4042, { rough: 0.95 });
-  b.floor(conc, x - 2.4, z0, x + 2.4, z1, BED_Y);
+  const conc = M('concrete', 0x5c5f61, { rough: 0.95 }), dusty = M('concrete', 0x5b5049, { rough: 0.95 }), wet = M('concrete', 0x34383a, { rough: 0.32 }), slp = M('wood', 0x41352b, { rough: 0.95 }), clip = M('metal', 0x3a322d, { rough: 0.8, metal: 0.5 });
+  // The wheels keep the top of the rail bright, the rest of it is brown with rust and brake dust.
+  const head = M('metal', 0xc9cfd3, { rough: 0.2, metal: 1, bump: 0.15 }), rust = M('metal', 0x5e4637, { rough: 0.85, metal: 0.3 }), top = RAIL_Y - 0.2;
+  b.floor(conc, x - 2.4, z0, x + 2.4, z1, BED_Y); b.floor(wet, x - 0.4, z0, x + 0.4, z1, BED_Y + 0.004);
   for (const s of SIDES) {
-    b.span(rail, x + s * 0.76 - 0.035, RAIL_Y - 0.04, z0, x + s * 0.76 + 0.035, RAIL_Y, z1);
-    b.span(rail, x + s * 0.76 - 0.012, RAIL_Y - 0.15, z0, x + s * 0.76 + 0.012, RAIL_Y - 0.04, z1);
-    b.span(rail, x + s * 0.76 - 0.07, RAIL_Y - 0.17, z0, x + s * 0.76 + 0.07, RAIL_Y - 0.15, z1);
+    const r = x + s * 0.76; b.span(dusty, x + s * 0.4, BED_Y, z0, x + s * 1.3, top, z1);
+    b.span(head, r - 0.034, RAIL_Y - 0.012, z0, r + 0.034, RAIL_Y, z1); b.span(rust, r - 0.036, RAIL_Y - 0.045, z0, r + 0.036, RAIL_Y - 0.012, z1);
+    b.span(rust, r - 0.011, RAIL_Y - 0.15, z0, r + 0.011, RAIL_Y - 0.04, z1); b.span(rust, r - 0.07, RAIL_Y - 0.17, z0, r + 0.07, RAIL_Y - 0.15, z1);
+    for (let z = z0 + 0.3; z < z1; z += 0.6) { b.box(slp, x + s * 0.84, top + 0.005, z, 0.82, 0.05, 0.24); b.box(clip, r, top + 0.04, z, 0.3, 0.02, 0.15); for (const e of SIDES) b.box(clip, r + e * 0.1, top + 0.06, z, 0.05, 0.04, 0.06); }
   }
-  for (let z = z0 + 0.3; z < z1; z += 0.6) b.box(slp, x, BED_Y + 0.13, z, 2.1, 0.32, 0.26);
-  const c = x + wallSide * 1.45;
-  b.span(M(null, 0xc9a44a, { rough: 0.6 }), c - 0.09, -0.86, z0, c + 0.09, -0.78, z1);
-  b.span(rail, c - 0.03, -0.98, z0, c + 0.03, -0.9, z1);
-  for (let z = z0 + 1.5; z < z1; z += 3) b.box(darkSteel(), c + wallSide * 0.08, -1.18, z, 0.05, 0.7, 0.08);
+  const c = x + wallSide * 1.45, cover = M(null, 0xc9a44a, { rough: 0.6 });
+  b.span(cover, c - 0.1, -0.86, z0, c + 0.1, -0.79, z1); b.span(cover, c - wallSide * 0.1 - 0.012, -0.95, z0, c - wallSide * 0.1 + 0.012, -0.79, z1);
+  b.span(head, c - 0.03, -0.98, z0, c + 0.03, -0.9, z1);
+  for (let z = z0 + 1.5; z < z1; z += 3) { b.box(darkSteel(), c + wallSide * 0.12, -1.16, z, 0.05, 0.68, 0.09); b.box(M(null, 0xe4e2da, { rough: 0.25 }), c + wallSide * 0.045, -0.89, z, 0.1, 0.1, 0.12, { bevel: 0.02 }); }
 }
 
-/** Tunnel outline used both for the portal opening and the lining. */
-export function tunnelOutline(cx: number, clampInner = 0, R = TUNNEL_R): P2[] {
+/** Tunnel outline used both for the portal opening and the lining. An opening goes straight down beside the rails. */
+export function tunnelOutline(cx: number, clampInner = 0, R = TUNNEL_R, opening = false): P2[] {
   const out: P2[] = [];
   const a0 = Math.asin(Math.min(1, (TUNNEL_Y - BED_Y) / R));
   for (let i = 0; i <= 28; i++) {
     const a = -Math.PI / 2 + (Math.PI / 2 - a0) + ((Math.PI * 2 - 2 * (Math.PI / 2 - a0)) * i) / 28;
     let x = cx + Math.cos(a) * R;
     if (clampInner) x = cx > 0 ? Math.max(x, clampInner) : Math.min(x, -clampInner);
-    out.push([x, TUNNEL_Y + Math.sin(a) * R]);
+    const y = TUNNEL_Y + Math.sin(a) * R, foot = Math.sqrt(R * R - (TUNNEL_Y + 1) ** 2);
+    if (!opening || y >= -1) out.push([x, y]);
+    else if (i === 0) out.push([cx + foot, BED_Y + 0.003]); else if (i === 28) out.push([cx - foot, BED_Y + 0.003]);
   }
   return out;
 }
@@ -77,17 +81,18 @@ export function buildHall(st: StationId, line: LineId, ox: number, open: { south
   }
   world.floor(ox - EDGE - 0.12, -HALF - 0.4, ox + EDGE + 0.12, HALF + 0.4, 0);
 
-  // End walls with tunnel portals.
+  // End walls with tunnel portals. Drivers see the time and the interval above the tunnel they leave through.
+  const clocks = new Map<Dir, THREE.Mesh>();
   for (const e of SIDES) {
     const hasDoor = e < 0 ? open.south : open.north;
     // Slightly narrower than the tunnel, so that the lining stays hidden within the wall.
-    const holes = [-7.5, 7.5].map((x) => tunnelOutline(x, EDGE + 0.05, TUNNEL_R - 0.015));
+    const holes = [-7.5, 7.5].map((x) => tunnelOutline(x, EDGE + 0.05, TUNNEL_R - 0.015, true));
     if (hasDoor) holes.push(LOBBY.map(([x, y]): P2 => [x, Math.max(y, 0.004)]));
     const wall: P2[] = [[-WALLX - 0.1, BED_Y], [WALLX + 0.1, BED_Y], [WALLX + 0.1, 8], [-WALLX - 0.1, 8]];
     b.shape(spec.end, wall, 0.3, 0, 0, e > 0 ? HALF : -HALF - 0.3, {}, holes);
     for (const s of SIDES) {
       // Portal rim, signal and a gate guarding the service walkway.
-      const rim = tunnelOutline(s * 7.5, EDGE + 0.05), zf = e * (HALF - 0.02);
+      const rim = tunnelOutline(s * 7.5, EDGE + 0.05, TUNNEL_R, true), zf = e * (HALF - 0.02);
       for (let i = 0; i < rim.length - 1; i++) b.tube(M(null, 0xf0c22c, { rough: 0.6 }), [rim[i][0], rim[i][1], zf], [rim[i + 1][0], rim[i + 1][1], zf], 0.035, 5);
       // Trains leave towards +z on the left track (x < 0) and towards -z on the right one.
       const leaving = (s < 0) === e > 0;
@@ -95,6 +100,11 @@ export function buildHall(st: StationId, line: LineId, ox: number, open: { south
       b.cyl(leaving ? lamp(0x35ff8a, 4) : lamp(0x223026, 1), s * 5.55, 2.64, zf - e * 0.16, 0.075, 0.075, 0.03, 16, { rx: Math.PI / 2 });
       b.cyl(leaving ? lamp(0x301412, 1) : lamp(0xff3420, 4), s * 5.55, 2.4, zf - e * 0.16, 0.075, 0.075, 0.03, 16, { rx: Math.PI / 2 });
       ctx.solid(s * 5.9, -2, zf, s * 10, 4, zf + e * 0.4);
+      if (leaving) {
+        const c = panel(1.62, 0.3, 260, () => {}, { glow: 1.5 }); ctx.add(c, s * 7.5, 3.5, zf - e * 0.15, e > 0 ? Math.PI : 0); b.box(blackMat(), s * 7.5, 3.5, zf - e * 0.07, 1.72, 0.4, 0.14, { bevel: 0.02 }); clocks.set(e, c);
+        // Where the first car stops.
+        ctx.add(textSign(0.62, 0.62, 'Стоп', { bg: '#f4f6f7', fg: '#14181c', sub: '4 вагона', align: 'center' }), s * (WALLX - 0.2 - (spec.stripOff ?? 0)), 1.3, e * (HALF - 1.3), (-s * Math.PI) / 2);
+      }
     }
     if (hasDoor) {
       const zf = e * (HALF - 0.03);
@@ -135,21 +145,20 @@ export function buildHall(st: StationId, line: LineId, ox: number, open: { south
     for (const s of SIDES) b.tube(darkSteel(), [s * 2.4, y + 0.3, z], [s * 2.4, y + 1.6, z], 0.014, 6);
   }
 
-  // Countdown boards, one pair per track.
-  const boards = new Map<Dir, THREE.Mesh[]>([[1, []], [-1, []]]);
+  // Countdown boards, read from both sides. All boards of a track share one picture.
+  const boards = new Map<Dir, THREE.Mesh>();
   for (const s of SIDES) {
-    const dir: Dir = s < 0 ? 1 : -1;
-    for (const [z, face] of [[-37, 1], [37, -1], [-13, 1], [13, -1]] as const) {
-      const m = panel(1.9, 0.46, 210, () => {}, { glow: 1.7 });
-      ctx.add(m, s * 4.6, 2.95, z + face * 0.07, face > 0 ? 0 : Math.PI);
-      b.box(blackMat(), s * 4.6, 2.95, z, 1.98, 0.54, 0.12, { bevel: 0.02 });
-      for (const q of SIDES) b.tube(darkSteel(), [s * 4.6 + q * 0.7, 3.2, z], [s * 4.6 + q * 0.7, 6.5, z], 0.012, 6);
-      boards.get(dir)!.push(m);
+    const x = s * 4.9, first = panel(1.9, 0.46, 210, () => {}, { glow: 1.7 }); boards.set(s < 0 ? 1 : -1, first);
+    for (const z of [-37, -13, 13, 37]) {
+      for (const e of SIDES) ctx.add(z === -37 && e > 0 ? first : new THREE.Mesh(first.geometry, first.material), x, 2.95, z + e * 0.07, e > 0 ? 0 : Math.PI);
+      b.box(blackMat(), x, 2.95, z, 1.98, 0.54, 0.12, { bevel: 0.02 });
+      for (const q of SIDES) b.tube(darkSteel(), [x + q * 0.7, 3.2, z], [x + q * 0.7, 6.5, z], 0.012, 6);
     }
   }
-  const board: Hall['board'] = (dir, eta, clock) => {
-    const nx = nextStation(line, st, dir), title = nx ? STATIONS[headsign(line, st, dir)!].name : 'Посадки нет';
-    for (const m of boards.get(dir)!) redraw(m, (g, W, H) => drawBoard(g, W, H, title, eta, clock));
+  const board: Hall['board'] = (dir, eta, now, since) => {
+    const nx = nextStation(line, st, dir), title = nx ? STATIONS[headsign(line, st, dir)!].name : 'Посадки нет', clock = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}`;
+    redraw(boards.get(dir)!, (g, W, H) => drawBoard(g, W, H, title, eta, clock));
+    const c = clocks.get(dir); if (c) redraw(c, (g, W, H) => drawInterval(g, W, H, now, since));
   };
 
   // Maps, posters and help points near the ends.

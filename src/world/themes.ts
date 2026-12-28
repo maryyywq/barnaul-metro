@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { archPts, type P2 } from '../gfx/Builder';
 import { M, lamp, steel, bronze, gold, blackMat } from '../gfx/materials';
-import { panel, mosaicPanel, DISPLAY } from '../gfx/signs';
+import { clockFace, panel, mosaicPanel, DISPLAY } from '../gfx/signs';
 import { HALF, WALLX, SIDES, along, bench, bin, rect, rib, waveBand, type HallCtx, type HallSpec } from './parts';
 import { rng } from '../core/math';
 import { demidovskaya3, izumrudny, kutuzovskaya, malakhova3, pokrovskaya, potok, transmash3, yubileyny } from './ringThemes';
@@ -274,10 +274,10 @@ const oktyabrya: Theme = (c) => {
 // ---------------------------------------------------------------- Transmash: factory hall
 const transmash: Theme = (c) => {
   const { b } = c;
-  const iron = M('rivet', 0x6a7276, { rough: 0.55, metal: 0.75 }), rust = M('rivet', 0x9a5a38, { rough: 0.7, metal: 0.5 }), brick = M('brick', 0xa5523a, { rough: 0.95 }), yellow = M(null, 0xe5a81c, { rough: 0.5 });
+  const iron = M('rivet', 0x8a949a, { rough: 0.55, metal: 0.35 }), rust = M('rivet', 0xa8643e, { rough: 0.7, metal: 0.35 }), brick = M('brick', 0xb4593f, { rough: 0.95 }), yellow = M(null, 0xe5a81c, { rough: 0.5 });
   // Corrugated roof.
   const prof: P2[] = [[-WALLX, 4.9], [-4, 7.0], [4, 7.0], [WALLX, 4.9]];
-  b.sweep(M('ribbed', 0x596268, { rough: 0.7, metal: 0.5, tile: 1.6 }), prof, Z0, Z1);
+  b.sweep(M('ribbed', 0x98a2a8, { rough: 0.7, metal: 0.2, tile: 1.6 }), prof, Z0, Z1);
   for (const s of SIDES) {
     b.span(brick, s * WALLX, 0.6, Z0, s * (WALLX + 0.1), 5, Z1); b.span(M('concrete', 0x7d7f7f, { rough: 0.9 }), s * (WALLX - 0.08), -1.5, Z0, s * (WALLX + 0.1), 0.6, Z1);
     b.span(iron, s * (WALLX - 0.15), 3.3, Z0, s * WALLX, 3.6, Z1);
@@ -332,8 +332,8 @@ const transmash: Theme = (c) => {
   }, { rough: 0.8 });
   return {
     floor: fl, border: pl, end: brick, frame: iron, letters: '#f0c15a', lettersY: 2.35, signY: 3.35, nameZ: [-18, 0, 18], stripZ: [-18, 18],
-    rects: [rect(0, 4.4, 0, 0.9, 82, 0xffcf96, 9), rect(7.2, 4.2, 0, 0.7, 82, 0xffcf96, 7)],
-    hemi: { sky: 0xffe2bd, ground: 0x7a6a58, k: 1.1 }, exposure: 1.05, art: { w: 7, h: 3.4, y: 2.4, mesh: art },
+    rects: [rect(0, 4.4, 0, 0.9, 82, 0xffd6a6, 11), rect(7.2, 4.2, 0, 0.7, 82, 0xffd6a6, 9)],
+    hemi: { sky: 0xffe8cc, ground: 0x9a8a76, k: 1.35 }, exposure: 1.12, art: { w: 7, h: 3.4, y: 2.4, mesh: art },
   };
 };
 
@@ -429,19 +429,9 @@ const vokzal: Theme = (c) => {
   }
   // Large hanging clocks showing real time.
   for (const z of [-12, 12]) for (const s of SIDES) {
-    const face = panel(1.25, 1.25, 200, () => {}, { glow: 1.5, alpha: true });
+    const face = clockFace(1.25, '#fbf6e8', '#1b2a24', { ppm: 200, glow: 1.5, minutes: true });
     c.add(face, 0, 4.35, z + s * 0.13, s > 0 ? 0 : Math.PI);
     if (s > 0) { b.cyl(green, 0, 4.35, z, 0.7, 0.7, 0.22, 36, { rx: Math.PI / 2 }); b.tube(green, [0, 5.05, z], [0, 7.3, z], 0.035); }
-    let last = -1;
-    c.tick.push(() => {
-      const d = new Date(); if (d.getMinutes() === last) return; last = d.getMinutes();
-      const cv = face.userData.canvas as HTMLCanvasElement, g = cv.getContext('2d')!, R = cv.width / 2;
-      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, R * 2, R * 2); g.translate(R, R); g.fillStyle = '#fbf6e8'; g.beginPath(); g.arc(0, 0, R * 0.98, 0, 7); g.fill(); g.strokeStyle = '#1b2a24'; g.lineCap = 'butt';
-      for (let i = 0; i < 60; i++) { g.lineWidth = i % 5 ? 3 : 9; g.beginPath(); g.moveTo(0, -R * 0.9); g.lineTo(0, -R * (i % 5 ? 0.84 : 0.72)); g.stroke(); g.rotate(Math.PI / 30); }
-      const hand = (a: number, l: number, w: number) => { g.save(); g.rotate(a); g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(0, R * 0.12); g.lineTo(0, -R * l); g.stroke(); g.restore(); };
-      hand(((d.getHours() % 12) + d.getMinutes() / 60) * Math.PI / 6, 0.48, 14); hand(d.getMinutes() * Math.PI / 30, 0.74, 9);
-      (face.material as THREE.MeshBasicMaterial).map!.needsUpdate = true;
-    });
   }
   const fl = M('granite', 0xc2ac8b, { rough: 0.3, mirror: 0.65 }), gr = M('granite', 0x3c584b, { rough: 0.28, mirror: 0.7 });
   for (let z = -40.5, i = 0; z < 41; z += 1.5, i++) for (let x = -1.5, k = 0; x < 1.6; x += 1.5, k++) if ((i + k) % 2) b.floor(gr, x - 0.75, z - 0.75, x + 0.75, z + 0.75, 0.003);

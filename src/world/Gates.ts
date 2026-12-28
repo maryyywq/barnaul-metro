@@ -6,6 +6,7 @@ import { canvas, canvasTexture } from '../gfx/textures';
 import { TEXT } from '../gfx/signs';
 import type { Box, World } from '../core/Physics';
 import { RISE, type Layout } from './layout';
+import { FARE } from '../data/network';
 
 type Face = 'ready' | 'go' | 'deny' | 'closed';
 
@@ -15,7 +16,7 @@ function face(f: Face) {
   if (m) return m;
   const [c, g] = canvas(128, 128), col = { ready: '#1f6fd1', go: '#1f9d55', deny: '#cf2f24', closed: '#cf2f24' }[f];
   g.fillStyle = col; g.fillRect(0, 0, 128, 128); g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 13; g.lineCap = g.lineJoin = 'round'; g.beginPath();
-  if (f === 'ready') { g.strokeRect(34, 30, 60, 40); g.font = `700 21px ${TEXT}`; g.textAlign = 'center'; g.fillText('40 ₽', 64, 106); } else if (f === 'go') { g.moveTo(64, 98); g.lineTo(64, 32); g.moveTo(36, 58); g.lineTo(64, 30); g.lineTo(92, 58); g.stroke(); } else { g.moveTo(38, 38); g.lineTo(90, 90); g.moveTo(90, 38); g.lineTo(38, 90); g.stroke(); }
+  if (f === 'ready') { g.strokeRect(34, 30, 60, 40); g.font = `700 21px ${TEXT}`; g.textAlign = 'center'; g.fillText(`${FARE} ₽`, 64, 106); } else if (f === 'go') { g.moveTo(64, 98); g.lineTo(64, 32); g.moveTo(36, 58); g.lineTo(64, 30); g.lineTo(92, 58); g.stroke(); } else { g.moveTo(38, 38); g.lineTo(90, 90); g.moveTo(90, 38); g.lineTo(38, 90); g.stroke(); }
   m = new THREE.MeshBasicMaterial({ map: canvasTexture(c), color: new THREE.Color(1.6, 1.6, 1.6) });
   faces.set(f, m);
   return m;

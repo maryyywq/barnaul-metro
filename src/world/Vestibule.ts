@@ -11,6 +11,8 @@ import { LOBBY } from './Hall';
 import { PASS, RISE, ROOM, type Layout, type Spot } from './layout';
 import { buildWay, ways } from './ways';
 import { CHANGE, UNDER_OF, corridor, underpass } from './passages';
+import { booth, fittings } from './fittings';
+import { Bulbs } from '../gfx/festoon';
 import { Flight } from './Escalators';
 import type { Lane, Ramp } from './ramp';
 import type { VestLook } from './vestibules';
@@ -110,20 +112,6 @@ function kiosk(v: Vest) {
   v.solid(x0 - 0.25, z0 - 0.25, x1 + 0.25, z1 + 0.25, 3); void info;
 }
 
-/** Attendant's booth in the middle of the gate line. */
-function booth(v: Vest) {
-  const { b, look, L, Y } = v, z = L.gateZ, { shape, body, cap } = look.booth, desk = M('wood', 0xa9774a, { rough: 0.5 });
-  if (shape === 'box') {
-    b.box(body, 0, Y + 0.5, z, 2.9, 1.0, 2.3, { bevel: 0.05 }); b.box(glass(0xc4dbe0, 0.2), 0, Y + 1.55, z, 2.8, 1.1, 2.2); b.box(cap, 0, Y + 2.2, z, 3.0, 0.24, 2.4, { bevel: 0.04 }); for (const x of [-1.38, 1.38]) for (const q of [-1.08, 1.08]) b.box(look.frame, x, Y + 1.6, z + q, 0.06, 1.2, 0.06);
-  } else {
-    const n = shape === 'round' ? 32 : 6, R = shape === 'round' ? 1.36 : 1.46, ry = 0; b.cyl(body, 0, Y + 0.5, z, R, R, 1.0, n, { ry }); b.cyl(glass(0xc4dbe0, 0.2), 0, Y + 1.55, z, R - 0.06, R - 0.06, 1.1, n, { ry }); b.cyl(cap, 0, Y + 2.2, z, R + 0.1, R + 0.1, 0.24, n, { ry }); b.torus(look.light, 0, Y + 2.07, z, R + 0.02, 0.018, n, { rx: Math.PI / 2 });
-    for (let i = 0; i < 6; i++) { const a = (i * Math.PI) / 3; b.cyl(look.frame, Math.cos(a) * (R - 0.05), Y + 1.55, z - Math.sin(a) * (R - 0.05), 0.03, 0.03, 1.1, 8); }
-  }
-  b.cyl(desk, 0, Y + 1.005, z, 1.1, 1.1, 0.02, 24); b.box(blackMat(), 0.6, Y + 1.22, z - 0.55, 0.42, 0.28, 0.03, { bevel: 0.01, ry: 2.7 }); b.box(blackMat(), -0.55, Y + 1.07, z + 0.4, 0.2, 0.1, 0.16, { bevel: 0.02 }); b.box(lamp(0xfff2e0, 2.4), 0, Y + 2.07, z, 1.4, 0.03, 0.4);
-  v.world.box(-1.5, Y, z - 1.2, 1.5, Y + 2.3, z + 1.2);
-  const d = shape === 'box' ? 1.21 : shape === 'round' ? 1.47 : 1.37; for (const e of SIDES) v.add(textSign(shape === 'box' ? 2.2 : 1.2, 0.19, shape === 'box' ? 'Дежурный по станции' : 'Дежурный', { bg: look.sign, fg: look.signInk, align: 'center', glow: 1.1 }), 0, Y + 2.2, z + e * d, e > 0 ? 0 : Math.PI);
-}
-
 export function buildVestibule(group: THREE.Group, b: Builder, world: World, info: StationInfo, L: Layout, look: VestLook, seed: number, tick: ((t: number) => void)[]) {
   const add = (o: THREE.Object3D, x: number, y: number, z: number, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; group.add(o); };
   const Y = RISE, { z0, z1 } = ROOM, X = L.half, T = Y + L.top, st = steel(), white = M('plaster', 0xf4f2ed, { rough: 0.75 }), floorM = look.floor;
@@ -149,7 +137,7 @@ export function buildVestibule(group: THREE.Group, b: Builder, world: World, inf
   for (const s of SIDES) b.floor(M('tactile', 0xf0c22c, { rough: 0.7 }), s * 4.3 - 0.15, -96.5, s * 4.3 + 0.15, L.gateZ - 1.9, Y + 0.009);
 
   look.build(v);
-  booth(v);
+  const bulbs = new Bulbs(), clock = { t: { value: 0 }, on: { value: 1 } }; booth(v, bulbs); fittings(v, bulbs); bulbs.build(group, clock); tick.push((t) => { clock.t.value = t; });
   for (const m of L.machines) machine(v, m, look.machine, look.machineColor);
   if (L.kiosk) kiosk(v);
 

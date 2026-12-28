@@ -1,4 +1,5 @@
 /** Platform halls of the ring line. */
+import * as THREE from 'three';
 import { archPts, type P2 } from '../gfx/Builder';
 import { M, lamp, steel, darkSteel, bronze, gold, blackMat } from '../gfx/materials';
 import { panel, mosaicPanel, DISPLAY } from '../gfx/signs';
@@ -32,7 +33,7 @@ export const pokrovskaya: Theme = (c) => {
       for (const [x, e] of [[X0, -1], [X1, 1]] as const) {
         // White rhombus and a sunk panel on each face.
         b.at(s * (x + e * 0.012), 1.4, z, 0, () => { b.box(white, 0, 0, 0, 0.03, 0.42, 0.42, { rx: Math.PI / 4 }); b.box(dark, s * e * 0.012, 0, 0, 0.03, 0.24, 0.24, { rx: Math.PI / 4 }); });
-        b.box(iron, s * (x + e * 0.13), 2.02, z, 0.26, 0.03, 0.03); lantern(s * (x + e * 0.26), 1.72, z, 0.09);
+        const q = s * (x + e * 0.26); b.box(iron, s * (x + e * 0.13), 2.02, z, 0.3, 0.03, 0.03); b.box(iron, s * (x + e * 0.012), 1.96, z, 0.024, 0.24, 0.1); b.tube(iron, [s * x, 1.88, z], [s * (x + e * 0.17), 2.01, z], 0.009, 6); b.tube(iron, [q, 1.92, z], [q, 2.01, z], 0.008, 6); b.sphere(iron, q, 1.945, z, 0.018, 8); lantern(q, 1.72, z, 0.09);
       }
       for (const e of SIDES) b.at(xm, 1.4, z + e * (PIER / 2 + 0.012), 0, () => b.box(white, 0, 0, 0, 0.42, 0.42, 0.03, { rz: Math.PI / 4 }));
     };
@@ -40,15 +41,17 @@ export const pokrovskaya: Theme = (c) => {
       b.box(glow, x, y, z, r * 1.5, r * 2.6, r * 1.5); for (const p of [-1, 1]) for (const q of [-1, 1]) b.box(iron, x + p * r * 0.85, y, z + q * r * 0.85, r * 0.2, r * 3, r * 0.2);
       b.box(iron, x, y - r * 1.5, z, r * 2.1, r * 0.2, r * 2.1); b.cyl(iron, x, y + r * 1.95, z, r * 1.6, r * 0.25, r * 0.9, 4, { ry: Math.PI / 4 });
     };
+    // Stone the ribs of the vault rest on.
+    const corbel = (x: number, y: number, z: number, w: number) => { b.box(white, x, y - 0.05, z, 0.24, 0.1, w, { bevel: 0.015 }); b.box(white, x, y - 0.15, z, 0.17, 0.12, w * 0.8, { bevel: 0.015 }); b.box(white, x, y - 0.24, z, 0.1, 0.1, w * 0.6, { bevel: 0.015 }); };
     along(P, pier, HALF);
     along(P, (z) => {
       const a = P / 2 - PIER / 2, arch = archPts(-a, a, SPRING, CROWN, 18);
       b.shape(brick, [[-a - 0.01, 4.0], [-a - 0.01, SPRING], ...arch, [a + 0.01, SPRING], [a + 0.01, 4.0]], X1 - X0, s > 0 ? X0 : -X1, 0, z, { ry: Math.PI / 2 });
-      for (const x of [X0 - 0.01, X1 + 0.01]) for (let i = 0; i < arch.length - 1; i++) b.tube(white, [s * x, arch[i][1] + 0.05, z + arch[i][0]], [s * x, arch[i + 1][1] + 0.05, z + arch[i + 1][0]], 0.055, 6);
+      for (const x of [X0 - 0.01, X1 + 0.01]) b.geo(white, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arch.map(([p, y]) => new THREE.Vector3(s * x, y + 0.05, z + p))), 40, 0.055, 7), null);
       // Keystones.
       b.box(white, (s * (X0 + X1)) / 2, CROWN + 0.14, z, X1 - X0 + 0.12, 0.34, 0.26, { bevel: 0.02 });
     }, HALF - 1, P / 2);
-    along(P, (z) => rib(b, white, z - 0.16, z + 0.16, aisle(s), () => 0.07), 36);
+    along(P, (z) => { rib(b, white, z - 0.16, z + 0.16, aisle(s), () => 0.07); corbel(s * (X1 + 0.06), 3.5, z, 0.4); corbel(s * (X0 - 0.07), 3.9, z, 0.48); }, 36);
     // Carved window frames of wooden Barnaul, lit from inside.
     for (const z of FREE) b.at(s * (WALLX - 0.02), 0, z, s > 0 ? -Math.PI / 2 : Math.PI / 2, () => {
       const w = 0.62;

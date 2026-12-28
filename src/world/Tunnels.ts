@@ -33,8 +33,11 @@ export class Tunnels {
       }
     }
     trackBed(b, 0, 0, SEG, 1);
-    b.floor(M('concrete', 0x4b4d4e, { rough: 0.95 }), -1.08, 0, 1.08, SEG, -1.29);
-    // Cables on brackets, a walkway and one lamp per segment.
+    // Cables on brackets on both sides, a walkway, one lamp and one distance plate per segment.
+    for (const [y, r] of [[0.62, 0.03], [0.73, 0.04], [0.85, 0.028], [1.62, 0.035], [1.72, 0.024]] as const) { const x = Math.sqrt(Math.max(0, (TUNNEL_R - 0.13) ** 2 - (y - TUNNEL_Y) ** 2)); b.tube(rubber(), [x, y, 0], [x, y, SEG], r, 7); }
+    for (let z = 1; z < SEG; z += 2) { b.box(darkSteel(), TUNNEL_R - 0.09, 0.74, z, 0.05, 0.42, 0.05); b.box(darkSteel(), TUNNEL_R - 0.24, 1.68, z, 0.05, 0.24, 0.05, { rz: 0.35 }); }
+    b.box(M(null, 0xe9ecec, { rough: 0.5 }), TUNNEL_R - 0.12, 1.22, 4.4, 0.02, 0.24, 0.42, { bevel: 0.005 }); b.box(M(null, 0x1b2024, { rough: 0.6 }), TUNNEL_R - 0.133, 1.22, 4.4, 0.006, 0.12, 0.3);
+    b.box(M('metal', 0x5d666b, { rough: 0.6, metal: 0.5 }), TUNNEL_R - 0.17, 1.15, 9.4, 0.16, 0.5, 0.36, { bevel: 0.02 }); b.box(M(null, 0xc8261d, { rough: 0.5 }), TUNNEL_R - 0.255, 1.27, 9.4, 0.01, 0.1, 0.16);
     for (const [y, r] of [[1.0, 0.035], [1.12, 0.028], [1.24, 0.04], [1.4, 0.03]] as const) b.tube(rubber(), [-TUNNEL_R + 0.12, y, 0], [-TUNNEL_R + 0.12, y, SEG], r, 7);
     for (let z = 1; z < SEG; z += 2) b.box(darkSteel(), -TUNNEL_R + 0.12, 1.2, z, 0.05, 0.6, 0.05);
     b.span(M('concrete', 0x606363, { rough: 0.95 }), -TUNNEL_R + 0.25, -1.5, 0, -1.56, -0.62, SEG);
