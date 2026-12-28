@@ -646,7 +646,8 @@ def on_coat(d, R, th, y, off):
 
 
 def backpack(b, d, R):
-    y = b.J('spine02')[1] - 0.075
+    # The straps start 0.13 below the shoulders and go 0.03 into the pack, which is 0.42 high.
+    y = d['top'] - 0.13 + 0.03 - 0.21
     back = on_coat(d, R, np.pi, y, 0)
     out = [box(b, 'pack', back - [0, 0, 0.055], (0.29, 0.42, 0.15), np.eye(3), lambda p: np.repeat(b.near(np.array([back]), b.trunk > 0.7, 20), len(p), 0), C_BAG, NYLON, O_PACK, r=0.32, rows=6),
            box(b, 'pocket', back - [0, 0.085, 0.135], (0.23, 0.2, 0.05), np.eye(3), lambda p: np.repeat(b.near(np.array([back]), b.trunk > 0.7, 20), len(p), 0), C_BAG, NYLON, O_PACK, r=0.3, rows=4)]

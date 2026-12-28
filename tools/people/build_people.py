@@ -6,6 +6,8 @@ Usage:
 
 The checkout is github.com/makehumancommunity/makehuman, the assets are the official
 makehuman_system_assets_cc0.zip from files.makehumancommunity.org. Both sets of assets are CC0.
+
+Afterwards run `node tools/people/tuck_scalp.mjs` once: it pulls the scalp under the hair.
 """
 import hashlib
 import json
