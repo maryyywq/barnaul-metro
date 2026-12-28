@@ -1,6 +1,7 @@
 /** Materials. Equal parameters return the same instance, which keeps draw calls low. */
 import * as THREE from 'three';
 import { getSurface, TILE, type SurfaceKind } from './textures';
+import { addLampLight } from './lamplight';
 
 export interface MatOpt {
   rough?: number; metal?: number; tile?: number; bump?: number;
@@ -27,8 +28,11 @@ const cache = new Map<string, THREE.Material>();
  * Distant bumps average out in the mip chain; turning the lost detail into roughness keeps
  * highlights from sparkling as the camera moves.
  */
-const calmBumps = (s: { fragmentShader: string }) => {
-  s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+const calmBumps = (s: THREE.WebGLProgramParametersWithUniforms) => {
+  addLampLight(s);
+  s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#ifdef USE_MAP
+  vec4 mapC = texture2D(map, vMapUv); diffuseColor.rgb = mix(vec3(0.4, 0.38, 0.35), diffuseColor.rgb * mapC.rgb, mapC.a); // alpha is the mortar between bricks
+#endif`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 #ifdef USE_NORMALMAP_TANGENTSPACE
 {
   vec3 tn = texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0; tn.xy *= normalScale;
@@ -52,7 +56,8 @@ export function M(kind: SurfaceKind | null, color: THREE.ColorRepresentation, o:
     envMapIntensity: o.env ?? 1,
     side: o.double ? THREE.DoubleSide : THREE.FrontSide,
   });
-  if (s) { m.normalScale.setScalar(o.bump ?? 1); m.onBeforeCompile = calmBumps; m.customProgramCacheKey = () => 'calm'; }
+  if (s) m.normalScale.setScalar(o.bump ?? 1);
+  m.onBeforeCompile = calmBumps; m.customProgramCacheKey = () => 'calm';
   if (o.glow) { m.emissive.set(color); m.emissiveMap = s?.map ?? null; m.emissiveIntensity = o.glow; }
   if (o.opacity !== undefined) { m.transparent = true; m.opacity = o.opacity; m.depthWrite = false; m.userData.order = 5; }
   m.userData.tile = o.tile ?? (kind ? TILE[kind] : 1);
@@ -70,6 +75,24 @@ export function lamp(color: THREE.ColorRepresentation, k = 3): THREE.MeshBasicMa
   const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k), vertexColors: true });
   cache.set(key, m);
   return m;
+}
+
+/** How brightly rooms behind window panes are lit: 0 by day, 1 at night. */
+export const paneUniforms = { uPane: { value: 1 } };
+/** Window glass of a single building: a dark mirror by day, a lit room in the evening; no two windows are equally bright. */
+export function pane(color: THREE.ColorRepresentation, k = 1): THREE.MeshStandardMaterial {
+  const key = `pane|${new THREE.Color(color).getHexString()}|${k}`, hit = cache.get(key);
+  if (hit) return hit as THREE.MeshStandardMaterial;
+  const m = new THREE.MeshStandardMaterial({ color: 0x0b0f13, roughness: 0.06, envMapIntensity: 1.25, emissive: color, emissiveIntensity: k, vertexColors: true }); m.userData.tile = 1;
+  m.onBeforeCompile = (s) => {
+    addLampLight(s); Object.assign(s.uniforms, paneUniforms);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPw;').replace('#include <project_vertex>', '#include <project_vertex>\nvPw = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vPw; uniform float uPane;')
+      .replace('#include <emissivemap_fragment>', `float pw = 0.5 + 0.5 * sin(vPw.x * 0.9 + sin(vPw.y * 0.7) * 1.7) * sin(vPw.z * 0.83 + vPw.y * 0.61 + 1.3), pf = (vPw.y - 16.6) / 3.5, pu = (vPw.x + vPw.z) * 0.62, ph = fract(sin(floor(pu) * 12.9898 + floor(pf) * 78.233) * 43758.5453), py = fract(pf); // ceiling lamps above, furniture and people below
+  float pr = (0.72 + 0.5 * smoothstep(0.45, 0.95, py)) * mix(0.42, 1.0, smoothstep(0.0, 0.07, py - 0.1 - 0.34 * ph * step(0.35, ph))); totalEmissiveRadiance *= mix(0.05 + 0.05 * pw, (0.45 + 0.7 * pw) * pr, uPane);`)
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColorBlended = vec3(0.09);');
+  };
+  m.customProgramCacheKey = () => 'pane'; cache.set(key, m); return m;
 }
 
 export const glass = (color: THREE.ColorRepresentation = 0xbfd4dc, opacity = 0.18, rough = 0.05) =>
@@ -97,7 +120,8 @@ vUp = normalize((modelMatrix * snN).xyz).y; vSnowP = (modelMatrix * snP).xyz;`);
 float snW = sin(vSnowP.x * 3.1 + sin(vSnowP.z * 2.3)) * sin(vSnowP.z * 2.7 + vSnowP.y) * 0.12;
 float snK = smoothstep(0.42, 0.72, vUp + snW) * uSnow;
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.89, 0.96), snK);`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.9, snK);');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.9, snK);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - snK;');
   };
   m.customProgramCacheKey = () => 'snow';
 }

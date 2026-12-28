@@ -29,6 +29,9 @@ export interface Opt {
   tint?: number;
 }
 
+/** How many times a texture goes round a part; thick parts get a whole number, so that no seam is left. */
+const around = (R: number, tile: number) => { const k = (2 * Math.PI * R) / tile; return k < 0.8 ? k : Math.round(k); };
+
 export class Builder {
   private buckets = new Map<THREE.Material, Bucket>();
   private stack: THREE.Matrix4[] = [];
@@ -50,20 +53,22 @@ export class Builder {
   }
 
   /** Arbitrary geometry. "world" maps UVs in metres along the dominant axis. */
-  geo(mat: THREE.Material, g: THREE.BufferGeometry, mx: THREE.Matrix4 | null, uvMode: 'world' | 'keep' = 'world', o: Opt = {}) {
+  /** uvMode as a number is the radius of a turned part: its texture goes round it instead of being projected from the sides. */
+  geo(mat: THREE.Material, g: THREE.BufferGeometry, mx: THREE.Matrix4 | null, uvMode: 'world' | 'keep' | number = 'world', o: Opt = {}) {
     const b = this.bucket(mat), base = b.pos.length / 3;
     const p = g.attributes.position, no = g.attributes.normal, uv = g.attributes.uv;
     const full = mx ? this.m.clone().multiply(mx) : this.m;
     nm.getNormalMatrix(full);
     const flip = full.determinant() < 0;
-    const tile = (mat.userData.tile as number) || 1;
+    const tile = (mat.userData.tile as number) || 1, turns = typeof uvMode === 'number' ? around(uvMode, tile) : 0, lift = mx && mx.elements[5] > 0.9999 ? mx.elements[13] : 0;
     let y0 = 0, y1 = 1;
     if (o.grad) { g.computeBoundingBox(); y0 = g.boundingBox!.min.y; y1 = g.boundingBox!.max.y; }
     for (let i = 0; i < p.count; i++) {
       const ly = p.getY(i);
       v.fromBufferAttribute(p as THREE.BufferAttribute, i);
       n.fromBufferAttribute(no as THREE.BufferAttribute, i);
-      if (uvMode === 'world') {
+      if (turns && Math.abs(n.y) < 0.75) b.uv.push(uv.getX(i) * turns, (v.y + lift) / tile);
+      else if (uvMode !== 'keep') {
         // Pick the projection after rotation, or turned walls would smear the texture.
         const wx = mx ? e1.copy(v).applyMatrix4(mx) : v, wn = mx ? e2.copy(n).transformDirection(mx) : n;
         const ax = Math.abs(wn.x), ay = Math.abs(wn.y), az = Math.abs(wn.z);
@@ -104,7 +109,11 @@ export class Builder {
     this.box(mat, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0), o);
   }
   cyl(mat: THREE.Material, x: number, y: number, z: number, r0: number, r1: number, h: number, seg = 16, o: Opt = {}) {
-    this.geo(mat, cached(`c${r0},${r1},${h.toFixed(3)},${seg}`, () => new THREE.CylinderGeometry(r1, r0, h, seg)), this.mx(x, y, z, o), 'world', o);
+    this.geo(mat, cached(`c${r0},${r1},${h.toFixed(3)},${seg}`, () => new THREE.CylinderGeometry(r1, r0, h, seg)), this.mx(x, y, z, o), Math.max(r0, r1), o);
+  }
+  /** Picture facing +z that shows a part of the texture: left, bottom, right, top. */
+  card(mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, [u0, v0, u1, v1]: [number, number, number, number] = [0, 0, 1, 1], o: Opt = {}) {
+    const g = cached(`p${w.toFixed(3)},${h.toFixed(3)},${u0},${v0},${u1},${v1}`, () => { const q = new THREE.PlaneGeometry(w, h), t = q.getAttribute('uv'); for (let i = 0; i < 4; i++) t.setXY(i, t.getX(i) ? u1 : u0, t.getY(i) ? v1 : v0); return q; }); this.geo(mat, g, this.mx(x, y, z, o), 'keep', o);
   }
   /** Tube between two points. */
   tube(mat: THREE.Material, a: V3, b: V3, r: number, seg = 8) {
@@ -121,8 +130,10 @@ export class Builder {
     this.geo(mat, cached(`o${R},${r},${seg},${arc}`, () => new THREE.TorusGeometry(R, r, 8, seg, arc)), this.mx(x, y, z, o), 'world', o);
   }
   lathe(mat: THREE.Material, x: number, y: number, z: number, pts: P2[], seg = 20, o: Opt = {}) {
-    const g = new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(p[0], p[1])), seg);
-    this.geo(mat, g, this.mx(x, y, z, o), 'world', o);
+    const g = new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(p[0], p[1])), seg), uv = g.attributes.uv, tile = (mat.userData.tile as number) || 1, k = around(Math.max(...pts.map((p) => p[0])), tile), run = [0];
+    for (let i = 1; i < pts.length; i++) run.push(run[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) / tile);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * k, run[Math.round(uv.getY(i) * (pts.length - 1))]);
+    this.geo(mat, g, this.mx(x, y, z, o), 'keep', o);
     g.dispose();
   }
   /** Flat shape with thickness: outline in XY, extruded along Z. */
@@ -134,15 +145,15 @@ export class Builder {
     g.dispose();
   }
 
-  /** Quad: a,b,c,d counter-clockwise as seen by the viewer. UVs in metres or [0..1]. */
-  quad(mat: THREE.Material, a: V3, b: V3, c: V3, d: V3, uvMode: 'meters' | 'unit' = 'meters', tint: number | [number, number, number, number] = 1) {
+  /** Quad: a,b,c,d counter-clockwise as seen by the viewer. UVs in metres, [0..1] or a part of the texture: left, bottom, right, top. */
+  quad(mat: THREE.Material, a: V3, b: V3, c: V3, d: V3, uvMode: 'meters' | 'unit' | [number, number, number, number] = 'meters', tint: number | [number, number, number, number] = 1) {
     const k = this.bucket(mat), base = k.pos.length / 3;
     const tile = (mat.userData.tile as number) || 1;
     e1.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); e2.set(d[0] - a[0], d[1] - a[1], d[2] - a[2]);
     const lu = e1.length() / tile, lv = e2.length() / tile;
     nm.getNormalMatrix(this.m);
     n.crossVectors(e1, e2).applyMatrix3(nm).normalize();
-    const uv = uvMode === 'unit' ? [0, 0, 1, 0, 1, 1, 0, 1] : [0, 0, lu, 0, lu, lv, 0, lv];
+    const [u0, v0, u1, v1] = uvMode === 'unit' ? [0, 0, 1, 1] : uvMode === 'meters' ? [0, 0, lu, lv] : uvMode, uv = [u0, v0, u1, v0, u1, v1, u0, v1];
     [a, b, c, d].forEach((p, i) => {
       v.set(...p).applyMatrix4(this.m);
       k.pos.push(v.x, v.y, v.z); k.nor.push(n.x, n.y, n.z);
@@ -251,6 +262,8 @@ export class Builder {
     const out: THREE.Mesh[] = [];
     for (const [mat, b] of this.buckets) {
       if (!b.idx.length) continue;
+      // The winter ground reads other things from the colour; plain snow has none of them.
+      if (mat.userData.bare) b.col.fill(0);
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));

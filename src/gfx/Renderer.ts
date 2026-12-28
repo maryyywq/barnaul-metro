@@ -224,7 +224,7 @@ export class Renderer {
   render(scene: THREE.Scene, time: number) {
     const q = Q[this.quality], cam = this.camera;
     this.gl.info.reset();
-    cam.layers.enableAll();
+    cam.layers.enableAll(); cam.layers.disable(5); // things that only cast wide shadows
     cam.updateMatrixWorld();
     if (this.mirror && this.mirrorY !== null && cam.matrixWorld.elements[13] > this.mirrorY + 0.05) this.renderMirror(scene, this.mirrorY);
     else mirrorUniforms.uMirrorOn.value = 0;

@@ -32,7 +32,7 @@ export function fbm(u: number, v: number, per: number, oct: number, seed: number
 }
 
 /** Pixel: colour, height (for normals) and roughness. */
-interface Px { r: number; g: number; b: number; h: number; k: number }
+interface Px { r: number; g: number; b: number; h: number; k: number; /** 0 where grey mortar shows instead of the colour of the material. */ a: number }
 type PxFn = (u: number, v: number, o: Px) => void;
 
 export interface Surface { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture }
@@ -55,13 +55,13 @@ function tex(data: Uint8Array<ArrayBuffer>, n: number, srgb: boolean): THREE.Dat
 function surface(n: number, bump: number, fn: PxFn): Surface {
   const col = new Uint8Array(n * n * 4), nor = new Uint8Array(n * n * 4), rou = new Uint8Array(n * n * 4);
   const H = new Float32Array(n * n);
-  const o: Px = { r: 1, g: 1, b: 1, h: 0, k: 1 };
+  const o: Px = { r: 1, g: 1, b: 1, h: 0, k: 1, a: 1 };
   for (let y = 0, i = 0; y < n; y++) {
     for (let x = 0; x < n; x++, i++) {
-      o.r = o.g = o.b = 1; o.h = 0; o.k = 1;
+      o.r = o.g = o.b = o.a = 1; o.h = 0; o.k = 1;
       fn(x / n, y / n, o);
       const j = i * 4;
-      col[j] = clamp(o.r, 0, 1) * 255; col[j + 1] = clamp(o.g, 0, 1) * 255; col[j + 2] = clamp(o.b, 0, 1) * 255; col[j + 3] = 255;
+      col[j] = clamp(o.r, 0, 1) * 255; col[j + 1] = clamp(o.g, 0, 1) * 255; col[j + 2] = clamp(o.b, 0, 1) * 255; col[j + 3] = clamp(o.a, 0, 1) * 255;
       rou[j] = 255; rou[j + 1] = clamp(o.k, 0, 1) * 255; rou[j + 2] = 0; rou[j + 3] = 255;
       H[i] = o.h;
     }
@@ -235,10 +235,9 @@ const defs: Record<string, () => Surface> = {
     o.r = s; o.g = s * 0.95; o.b = s * 0.88; o.h = c + g * 0.1; o.k = 0.95;
   }),
   brick: () => surface(512, 8, (u, v, o) => {
-    const j = joint(u, v, 6, 18, 0.03, 0.08, 0.5);
-    const c = cell(joint.id, 1), f = noise(u * 90, v * 90, 90, 4);
-    if (j > 0.5) { const g = 0.72 + (c - 0.5) * 0.4 + (f - 0.5) * 0.2; set(o, g); } else set(o, 0.82);
-    o.h = j + f * 0.15; o.k = 0.95;
+    const j = joint(u, v, 6, 18, 0.045, 0.13, 0.5);
+    const c = cell(joint.id, 1), t = cell(joint.id, 7), f = noise(u * 90, v * 90, 90, 4), g = 0.86 + (c - 0.5) * 0.26 + (f - 0.5) * 0.2;
+    o.r = g; o.g = g * (0.96 + t * 0.1); o.b = g * (0.94 + t * 0.14); o.a = smooth(0.3, 0.7, j); o.h = j + f * 0.15; o.k = 0.95;
   }),
   snow: () => surface(512, 5, (u, v, o) => {
     const f = fbm(u, v, 5, 6, 88), s = noise(u * 220, v * 220, 220, 5);
@@ -327,6 +326,12 @@ export function canvasTexture(c: HTMLCanvasElement, repeat = false): THREE.Canva
 }
 /** Soft round blob: lamp halos and contact shadows under people. */
 let glow: THREE.Texture | null = null;
+let halo: THREE.Texture | null = null;
+/** Glow of a lamp in the air: it fades without any visible edge. */
+export function haloTexture(): THREE.Texture {
+  if (halo) return halo; const [c, g] = canvas(128, 128), q = g.createRadialGradient(64, 64, 0, 64, 64, 64); for (let i = 0; i <= 16; i++) { const t = i / 16; q.addColorStop(t, `rgba(255,255,255,${(Math.exp(-t * 5.2) * (1 - t) ** 1.5).toFixed(4)})`); }
+  g.fillStyle = q; g.fillRect(0, 0, 128, 128); return (halo = canvasTexture(c));
+}
 export function glowTexture(): THREE.Texture {
   if (glow) return glow;
   const [c, g] = canvas(128, 128);

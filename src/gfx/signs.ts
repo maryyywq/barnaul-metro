@@ -32,6 +32,21 @@ export const redraw = (m: THREE.Mesh, draw: (g: G, W: number, H: number) => void
   (m.material as THREE.MeshBasicMaterial).map!.needsUpdate = true;
 };
 
+/** Round clock face on the visitor's own time. It draws itself again when the minute has changed and somebody looks at it. */
+export function clockFace(size: number, bg: string, ink: string, o: { ppm?: number; glow?: number; minutes?: boolean } = {}): THREE.Mesh {
+  const m = panel(size, size, o.ppm ?? 130, () => {}, { glow: o.glow ?? 1.3, alpha: true }); let last = -1;
+  const show = () => {
+    const d = new Date(), min = d.getMinutes(); if (min === last) return; last = min;
+    redraw(m, (g, W) => {
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, W); g.translate(W / 2, W / 2); g.fillStyle = bg; g.beginPath(); g.arc(0, 0, W * 0.49, 0, 7); g.fill(); g.strokeStyle = ink;
+      for (let i = 0; i < 60; i++) { const big = i % 5 === 0; if (big || o.minutes) { g.lineCap = o.minutes ? 'butt' : 'round'; g.lineWidth = W * (big ? (i % 15 ? 0.022 : 0.036) : 0.012); g.beginPath(); g.moveTo(0, -W * 0.45); g.lineTo(0, -W * (big ? 0.37 : 0.42)); g.stroke(); } g.rotate(Math.PI / 30); }
+      const hand = (a: number, l: number, k: number) => { g.save(); g.rotate(a); g.lineWidth = W * k; g.lineCap = 'round'; g.beginPath(); g.moveTo(0, W * 0.06); g.lineTo(0, -W * l); g.stroke(); g.restore(); };
+      hand(((d.getHours() % 12) + min / 60) * (Math.PI / 6), 0.24, 0.045); hand(min * (Math.PI / 30), 0.37, 0.028);
+    });
+  };
+  show(); m.onBeforeRender = show; return m;
+}
+
 /** Largest font size that still fits the width. */
 export function fit(g: G, text: string, max: number, size: number, font: string, weight = 600): number {
   let s = size;
@@ -197,6 +212,20 @@ export function drawBoard(g: G, W: number, H: number, title: string, eta: string
 
 // ---------- posters ----------
 type Poster = (g: G, W: number, H: number) => void;
+/** Segments of a digit, clockwise from the top, then the middle one. */
+const SEGMENTS = [0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111101, 0b0000111, 0b1111111, 0b1101111];
+/** Clock of light segments above a tunnel: the time and how long ago the last train left. */
+export function drawInterval(g: G, W: number, H: number, now: Date, since: number) {
+  g.fillStyle = '#060807'; g.fillRect(0, 0, W, H); const two = (n: number) => String(n).padStart(2, '0'), h = H * 0.68, w = h * 0.52, t = h * 0.13, y = (H - h) / 2;
+  const put = (text: string, x: number, color: string, k: number) => {
+    const hh = h * k, ww = w * k, tt = t * k, y0 = y + (h - hh); for (const ch of text) {
+      if (ch === ':') { g.fillStyle = color; for (const q of [0.3, 0.7]) g.fillRect(x + tt * 0.4, y0 + hh * q - tt / 2, tt, tt); x += tt * 2.6; continue; }
+      const m = SEGMENTS[Number(ch)] ?? 0, bars: [number, number, number, number][] = [[tt * 0.6, 0, ww - tt * 1.2, tt], [ww - tt, tt * 0.6, tt, hh / 2 - tt * 0.8], [ww - tt, hh / 2 + tt * 0.2, tt, hh / 2 - tt * 0.8], [tt * 0.6, hh - tt, ww - tt * 1.2, tt], [0, hh / 2 + tt * 0.2, tt, hh / 2 - tt * 0.8], [0, tt * 0.6, tt, hh / 2 - tt * 0.8], [tt * 0.6, hh / 2 - tt / 2, ww - tt * 1.2, tt]];
+      bars.forEach(([a, b, c, d], i) => { g.fillStyle = (m >> i) & 1 ? color : 'rgba(255,255,255,0.045)'; g.fillRect(x + a, y0 + b, c, d); }); x += ww * 1.26;
+    }
+  };
+  const s = Math.min(599, Math.floor(since)); put(`${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`, W * 0.045, '#53ff7a', 0.94); put(`${Math.floor(s / 60)}:${two(s % 60)}`, W * 0.69, '#ffb03a', 0.94);
+}
 const big = (g: G, W: number, y: number, s: number, lines: string[], color: string, font = DISPLAY) => {
   g.fillStyle = color; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   lines.forEach((t, i) => { const z = fit(g, t, W * 0.84, s, font, 700); g.font = `700 ${z}px ${font}`; g.fillText(t, W * 0.08, y + i * s * 1.12); });
