@@ -9,6 +9,8 @@ export class Wallet {
   tickets = 0;
   /** Balance of the transport card, null while there is none. */
   card: number | null = null;
+  /** Free rides for those who have read every story of the city. */
+  honour = false;
   onChange: () => void = () => {};
 
   canPay(sum: number, by: PayBy) { return by === 'bank' || this.cash >= sum; }
@@ -24,6 +26,7 @@ export class Wallet {
 
   /** Tap at the turnstile: the card is tried first, then a single ticket. */
   tap(): TapResult {
+    if (this.honour) return { ok: true, text: 'Почётный пассажир: проезд свободный' };
     if (this.card !== null && this.card >= FARE) { this.card -= FARE; this.onChange(); return { ok: true, text: `Списано ${FARE} ₽, на карте осталось ${this.card} ₽` }; }
     if (this.tickets > 0) { this.tickets--; this.onChange(); return { ok: true, text: this.tickets ? `Билет принят, осталось билетов: ${this.tickets}` : 'Билет принят' }; }
     if (this.card !== null) return { ok: false, text: `На карте ${this.card} ₽, а проезд стоит ${FARE} ₽. Пополните её в автомате` };

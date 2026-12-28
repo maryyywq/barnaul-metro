@@ -5,16 +5,20 @@ import { HALL_B } from '../world/Station';
 import type { Track } from '../train/Dispatcher';
 import type { Slot } from '../train/Train';
 import type { Gate } from '../world/Gates';
-import { STRAPS } from '../train/CarModel';
+import { DRIVER, STRAPS } from '../train/CarModel';
 import { footOnBelt, footOnStairs, rampY, stepCentre, type Lane } from '../world/ramp';
 import { CHANGE } from '../world/passages';
 import { changeLanes } from '../world/Vestibule';
+import { CHECK, DUTY } from '../world/fittings';
 import { SPIRAL, spiralAt, streetLanes, wayAt } from '../world/ways';
 import { ESC_Z0, ESC_Z1, GROUND, RISE, clerk, front, type Spot } from '../world/layout';
 import { EDGE } from '../world/parts';
 import { clamp, damp, pick, rng } from '../core/math';
 import { isTerminal, type LineId, type Dir } from '../data/network';
 import { Act } from './Pose';
+import { Things } from './steer';
+import { BOX, crosses } from '../street/water';
+import { Opt } from './Model';
 
 interface Way { x: number; z: number; gate?: Gate; /** Acceptable distance. */ r?: number; /** Escalator to take. */ lane?: Lane }
 /** follow: keeps beside a companion; queue: stands in line; still: staff and people who only stand and talk. */
@@ -35,6 +39,8 @@ interface Agent {
   idle: number; habit: number; glance: number;
   /** On the way out: disappears once nobody can see it. */
   leaving: boolean;
+  /** The driver stays in the cab. */
+  driver: boolean;
   /** Heading to return to while standing; what the hand holds inside a train; door being left through. */
   home: number; held: { x: number; y: number; z: number } | null; exit: number | null;
   /** Own copy of the point being looked at. */
@@ -56,6 +62,7 @@ export class Director {
   private places = new Map<string, Place[]>();
   /** Where the player is, so that people neither appear nor vanish in plain sight. */
   private eye = { x: 999, y: 0, z: 0 };
+  private things = new Things();
   constructor(private crowd: Crowd) {}
 
   private make(x: number, y: number, z: number, staff?: 's-cashier' | 's-guard'): Agent | null {
@@ -63,7 +70,7 @@ export class Director {
     p.x = x; p.y = y; p.z = z; p.ry = this.r() * 6.28;
     const a: Agent = {
       p, mode: 'still', path: [], speed: (1.12 + this.r() * 0.42) * (1 - p.model.stoop * 0.9), track: null, train: null, slot: null, done: null, stuck: 0, ghost: 0, last: 0, pause: 0, boarding: false, seat: null, place: null, mate: null, desk: null, served: 0,
-      lane: null, hurry: this.r() < 0.24 && p.model.age < 0.7, idle: this.r() * 6, habit: this.r(), glance: 0, leaving: false, home: 0, held: null, exit: null, eye: { x: 0, y: 0, z: 0 }, hand: { x: 0, y: 0, z: 0 },
+      lane: null, hurry: this.r() < 0.24 && p.model.age < 0.7, idle: this.r() * 6, habit: this.r(), glance: 0, leaving: false, driver: false, home: 0, held: null, exit: null, eye: { x: 0, y: 0, z: 0 }, hand: { x: 0, y: 0, z: 0 },
     };
     this.agents.add(a);
     return a;
@@ -81,7 +88,7 @@ export class Director {
   clear(keep: Track | null) { for (const a of [...this.agents]) if (!(keep && a.mode === 'ride' && a.train === keep)) this.kill(a); }
 
   enter(st: Station, tracks: Track[], ridden: Track | null) {
-    this.st = st;
+    this.st = st; this.things.survey(st.world);
     this.desks = [...st.layout.machines.map((s): Desk => ({ s, kind: 'machine', line: [], clerk: null })), ...st.layout.windows.map((s): Desk => ({ s, kind: 'window', line: [], clerk: null }))];
     this.places.clear();
     for (const t of tracks) this.places.set(key(t.line, t.dir), this.plan(t));
@@ -101,15 +108,19 @@ export class Director {
       const c = clerk(d.s), a = this.make(c.x, RISE, c.z, 's-cashier'); if (!a) continue;
       a.p.ry = c.ry; a.p.act = Act.Clerk; a.p.sit = 1; a.p.seat = 0.66; a.p.shadow = false; d.clerk = a;
     }
-    const g = this.make(0.2, RISE, this.st.layout.gateZ + 0.1, 's-guard'); if (g) { g.p.ry = Math.PI; g.p.act = Act.Free; }
-    const h = this.make(4.9, RISE, -95.9, 's-guard'); if (h) { h.p.ry = 0.4; h.p.act = Act.Guard; }
+    const g = this.make(0, RISE, this.st.layout.gateZ + DUTY.z, 's-guard'); if (g) { g.p.ry = Math.PI; g.p.act = Act.Clerk; g.p.sit = 1; g.p.seat = DUTY.seat; g.p.shadow = false; }
+    for (const [x, z, ry] of this.st.street.anglers) for (let i = 0; i < 9; i++) {
+      const a = this.make(x, GROUND, z); if (!a) break; if (!a.p.model.male) { this.kill(a); continue; }
+      a.p.ry = ry; a.p.act = Act.Clerk; a.p.sit = 1; a.p.seat = BOX; a.p.bag = false; a.p.worn &= ~((1 << Opt.Bag) | (1 << Opt.Pack)); a.p.look = { x: x + Math.sin(ry) * 0.86, y: GROUND, z: z + Math.cos(ry) * 0.86 }; break;
+    }
+    const h = this.make(CHECK.belt + 1.15, RISE, CHECK.z + 0.25, 's-guard'); if (h) { h.p.ry = -Math.PI / 2; h.p.act = Act.Guard; }
   }
 
   // ---------- paths
   /** Places beside the stopping points of the doors; the middle of each door stays free. */
   private plan(t: Track): Place[] {
     const out: Place[] = [], s = -t.dir, x0 = this.hallX(t.line);
-    for (const z of t.train.doorStops()) if (Math.abs(z) < 37) for (const e of [-1, 1]) for (const [dx, dz] of [[1.2, 1.15], [1.35, 1.85], [1.95, 1.35]]) out.push({ x: x0 + s * (EDGE - dx - this.r() * 0.15), z: z + e * (dz + this.r() * 0.15), door: z, who: null });
+    for (const z of t.train.doorStops()) if (Math.abs(z) < 37) for (const e of [-1, 1]) for (const [dx, dz] of [[1.2, 1.15], [1.35, 1.85], [1.95, 1.35]]) { const x = x0 + s * (EDGE - dx - this.r() * 0.15), q = z + e * (dz + this.r() * 0.15); if (!this.things.taken(x, 0, q)) out.push({ x, z: q, door: z, who: null }); }
     return out;
   }
   private freePlace(t: Track, near?: number): Place | null {
@@ -149,7 +160,7 @@ export class Director {
   }
   /** Between the underpass and the street on one side of the avenue; everybody keeps to the right. */
   private stairs(a: Agent | null, side: number, o: number, up: boolean): Way[] {
-    const w = wayAt(this.st.info.id, side), c = side * w.door.x, e = w.door.e, t = up ? -1 : 1, z = this.aisle(up ? side : -side), far: Way = { x: side * 18, z: -40 - this.r() * 30 };
+    const w = wayAt(this.st.info.id, side), c = side * w.door.x, e = w.door.e, t = up ? -1 : 1, z = this.aisle(up ? side : -side), far: Way = { x: side * (20.5 + this.r() * 3), z: -40 - this.r() * 30 };
     let p: Way[];
     if (w.kind === 'escalator') { const l = streetLanes(w)[up ? 0 : 1], x = l.x + (a?.hurry ? -t : t) * 0.26, { z0, z1 } = l.ramp; p = up ? [{ x, z: z0 - 2.4, r: 0.4 }, { x, z: z0 - 0.4, r: 0.3, lane: l }, { x, z: z1 + 2.6 }] : [{ x, z: z0 - 2.5 }, { x, z: z1 - 0.4 }, { x, z: z1 + 0.4, r: 0.3, lane: l }, { x, z: z1 + 2.2, r: 0.4 }]; }
     else if (w.kind === 'back') { const x1 = side * 22.42 + t * 0.6, x2 = side * 25.58 - t * 0.6; p = [{ x: x1, z: -97.9, r: 0.4 }, { x: x1, z: -90.6, r: 0.4 }, { x: x2, z: -90.5, r: 0.4 }, { x: x2, z: -98, r: 0.4 }]; }
@@ -182,11 +193,11 @@ export class Director {
     const t = pick(this.r, open), side = this.r() < 0.5 ? 1 : -1, o = 1.5 + this.r() * 0.6;
     let a: Agent | null;
     if (anywhere) {
-      const at = pick(this.r, [{ x: side * 6, y: RISE, z: -99 }, { x: -2, y: RISE, z: -95 }, { x: -3.5, y: RISE, z: this.st.layout.gateZ - 3 }, { x: -2.6, y: 0, z: -43 }, { x: -2, y: 0, z: -36 }]); a = this.make(at.x + (this.r() - 0.5) * 2, at.y, at.z + (this.r() - 0.5) * 1.5); if (!a) return;
-      if (at.y) this.toHall(a, t); else { a.path = this.hallX(t.line) ? this.cross(1) : []; this.toPlatform(a, t); }
+      const at = pick(this.r, [{ x: side * 6, y: RISE, z: -99 }, { x: -4, y: RISE, z: -92.4 }, { x: -3.5, y: RISE, z: this.st.layout.gateZ - 3 }, { x: -2.6, y: 0, z: -43 }, { x: -2, y: 0, z: -36 }]); a = this.make(at.x + (this.r() - 0.5) * 2, at.y, at.z + (this.r() - 0.5) * 1.5); if (!a) return;
+      if (at.z < -97.3) { const b = a; a.path = this.checked(); a.done = () => this.toHall(b, t); } else if (at.y) this.toHall(a, t); else { a.path = this.hallX(t.line) ? this.cross(1) : []; this.toPlatform(a, t); }
     } else {
-      const from = this.outOfSight({ x: side * 18, z: -40 - this.r() * 30 }, side); a = this.make(from.x, GROUND, from.z); if (!a) return; const s = this.stairs(a, side, o, false);
-      a.path = [...this.around(a.p, s[1]), ...s.slice(2), { x: side * 6, z: s[s.length - 1].z }, { x: -2.2, z: -98.6 }]; a.mode = 'walk'; a.track = key(t.line, t.dir); const b = a; a.done = () => this.toHall(b, t);
+      const from = this.outOfSight({ x: side * (20.5 + this.r() * 3), z: -40 - this.r() * 30 }, side); a = this.make(from.x, GROUND, from.z); if (!a) return; const s = this.stairs(a, side, o, false);
+      a.path = [...this.around(a.p, s[1]), ...s.slice(2), { x: side * 6, z: s[s.length - 1].z }, ...this.checked()]; a.mode = 'walk'; a.track = key(t.line, t.dir); const b = a; a.done = () => this.toHall(b, t);
     }
     a.track = key(t.line, t.dir); a.mode = 'walk';
   }
@@ -195,6 +206,8 @@ export class Director {
     const far = (q: { x: number; z: number }) => this.eye.y < GROUND - 3 || Math.hypot(q.x - this.eye.x, q.z - this.eye.z) > 42; if (far(w)) return w;
     const far_ = this.st.street.walk.filter((q) => q[0] * side > 0 && Math.abs(q[0]) < 34 && far({ x: q[0], z: q[1] })); if (!far_.length) return w; const q = pick(this.r, far_); return { x: q[0], z: q[1] };
   }
+  /** From the underpass through the frame of the security point. */
+  private checked(): Way[] { const x = CHECK.frame + (this.r() - 0.5) * 0.2; return [{ x, z: -98.8, r: 0.5 }, { x, z: CHECK.z - 0.9, r: 0.25 }, { x, z: CHECK.z + 1.1, r: 0.35 }]; }
   /** In the ticket hall: buy a ticket first or go straight to the gates. */
   private toHall(a: Agent, t: Track) {
     const go = () => { a.mode = 'walk'; a.path = this.descend(a, t.line); this.toPlatform(a, t); }, k = this.r();
@@ -209,21 +222,25 @@ export class Director {
   }
   private count(k: string) { let n = 0; for (const a of this.agents) if (a.track === k) n++; return n; }
 
+  /** Nobody stands right in front of a player who has just arrived. */
+  private apart(x: number, z: number, d: number) { const [sx, sz] = this.st.street.spawn; return Math.hypot(x - sx, z - sz) > d; }
   private stroller() {
-    const w = this.st.street.walk, s = pick(this.r, w), a = this.make(s[0] + (this.r() - 0.5) * 2, GROUND, s[1] + (this.r() - 0.5) * 6); if (!a) return;
+    const w = this.st.street.walk, s = pick(this.r, w.filter((q) => this.apart(q[0], q[1], 10))) ?? w[0], a = this.make(s[0] + (this.r() - 0.5) * 2, GROUND, s[1] + (this.r() - 0.5) * 6); if (!a) return;
     a.mode = 'stroll'; this.nextStroll(a);
     if (this.r() < 0.3) { const b = this.make(a.p.x + 0.7, GROUND, a.p.z); if (b) { this.pair(a, b); b.mode = 'follow'; b.speed = a.speed = Math.min(a.speed, b.speed); } }
   }
   /** Friends who stopped for a chat in the ticket hall and by the entrance. */
   private talkers() {
-    const spots: [number, number, number][] = [[-5.6, RISE, -93.6]]; for (const s of [-1, 1]) if (this.r() < 0.7) spots.push([s * 17.4, GROUND, -76 + this.r() * 4]);
+    const spots: [number, number, number][] = [[5.4, RISE, -92.6]]; for (const s of [-1, 1]) if (this.r() < 0.7) spots.push([s * 17.4, GROUND, -76 + this.r() * 4]);
     for (const [x, y, z] of spots) {
+      if (y === GROUND && !this.apart(x, z, 7)) continue;
       const q = this.r() * 6.28, a = this.make(x, y, z), b = this.make(x + Math.sin(q) * 0.85, y, z + Math.cos(q) * 0.85); if (!a || !b) continue; this.pair(a, b);
     }
   }
   private nextStroll(a: Agent) {
     // Stay on the same side of the avenue.
-    const w = this.st.street.walk.filter((q) => q[0] * a.p.x > 0), q = pick(this.r, w), to: Way = { x: q[0] + (this.r() - 0.5) * 2, z: q[1] + (this.r() - 0.5) * 4, r: 1 };
+    const w = this.st.street.walk.filter((q) => q[0] * a.p.x > 0), pools = this.st.street.pools; let q = pick(this.r, w); for (let i = 0; i < 6 && pools.some((p) => crosses(a.p.x, a.p.z, q[0], q[1], p)); i++) q = pick(this.r, w);
+    const to: Way = { x: q[0] + (this.r() - 0.5) * 2, z: q[1] + (this.r() - 0.5) * 4, r: 1 };
     a.path = this.around(a.p, to); a.done = () => { a.pause = this.r() < 0.4 ? 3 + this.r() * 8 : 0; a.idle = 0; this.nextStroll(a); };
   }
 
@@ -240,6 +257,7 @@ export class Director {
   // ---------- trains
   /** Fill an arriving train. */
   populate(t: Track) {
+    const d = this.make(0, 0, 0, 's-guard'); if (d) { d.driver = true; this.settle(d, t, t.train.cab); d.p.act = Act.Clerk; d.p.seat = DRIVER.seat; }
     const n = this.fresh(t) ? 0 : 26;
     for (let i = 0; i < n; i++) this.seatOne(t);
   }
@@ -271,7 +289,7 @@ export class Director {
 
   /** Doors opened: some get off, then those waiting get on. */
   opened(t: Track) {
-    const riders = [...this.agents].filter((a) => a.mode === 'ride' && a.train === t), all = !this.boards(t), n = all ? riders.length : Math.min(riders.length, 5 + Math.floor(this.r() * 7));
+    const riders = [...this.agents].filter((a) => a.mode === 'ride' && a.train === t && !a.driver), all = !this.boards(t), n = all ? riders.length : Math.min(riders.length, 5 + Math.floor(this.r() * 7));
     // Those already on their feet leave first; at each door they go one by one.
     riders.sort((a, b) => (a.slot!.sit ? 1 : 0) - (b.slot!.sit ? 1 : 0) + (this.r() - 0.5) * 0.8);
     const turn = new Map<number, number>(), x0 = this.hallX(t.line), out = -t.dir;
@@ -385,7 +403,7 @@ export class Director {
   }
 
   private riding(a: Agent, dt: number) {
-    const p = a.p, t = a.train!; this.pin(a); if (p.sit) this.fidget(a, dt);
+    const p = a.p, t = a.train!; this.pin(a); if (a.driver) { this.gaze(a, p.x, 1.3, p.z + t.dir * 14); return; } if (p.sit) this.fidget(a, dt);
     if (!this.notice(a, dt)) { if (t.state === 'arriving' && t.train.z > -60 && p.act !== Act.Phone) this.gaze(a, p.x + (a.habit - 0.5) * 2 - t.dir * -3, 1.7, p.z - t.dir * 2); else p.look = null; }
   }
 
@@ -401,13 +419,14 @@ export class Director {
       if (d < 0.62 && w.gate.kind === 'in') { p.act = Act.Tap; a.hand.x = w.gate.x - 0.475; a.hand.y = RISE + 1.05; a.hand.z = this.st.layout.gateZ - 0.36; p.reach = a.hand; this.gaze(a, a.hand.x, a.hand.y, a.hand.z); }
       if (d < 0.3) { p.pace = damp(p.pace, 0, 9, dt); p.ry = turn(p.ry, w.gate.kind === 'in' ? 0 : Math.PI, 6 * dt); a.stuck = 0; a.served += dt; if (a.served > (w.gate.kind === 'in' ? 0.55 : 0.05)) w.gate.admit(2.2); return; }
     } else if (d < (w.r ?? 0.7) && a.mode !== 'follow' && a.mode !== 'queue') {
-      if (w.gate) { w.gate.admit(1.8); a.served = 0; p.act = Act.Free; p.reach = null; } a.path.shift(); a.stuck = 0; if (!a.path.length && a.done) { const f = a.done; a.done = null; f(); } return;
+      if (w.gate) { w.gate.admit(1.8); a.served = 0; p.act = Act.Free; p.reach = null; } a.path.shift(); a.stuck = 0; a.last = 999; if (!a.path.length && a.done) { const f = a.done; a.done = null; f(); } return;
     }
     let sp = a.speed * (a.hurry && a.mode === 'walk' ? 1.12 : 1), ux = dx / (d || 1), uz = dz / (d || 1);
     // The train is standing with open doors: run for it.
     if (a.mode === 'walk' && a.place && p.y < 0.5 && a.path.length <= 2 && !a.train) {
       const t = tracks.find((k) => key(k.line, k.dir) === a.track); if (t && t.state === 'open') { const far = Math.hypot(t.train.wx - p.x, a.place.z - p.z); if (far / 2.5 < 14.5 - t.t) { sp = p.model.stoop > 0.1 ? 1.5 : 2.5; if (far < 6 && t.t > 3) { this.board(a, t); return; } } }
     }
+    if (!w.gate && !w.lane && !a.train && a.exit === null && a.ghost <= 0 && !(p.y > RISE - 1 && p.y < RISE + 1 && Math.abs(p.z - this.st.layout.gateZ) < 1.7)) { const c = this.things.detour(p, w); if (c) { const l = Math.hypot(c.x - p.x, c.z - p.z) || 1; ux = (c.x - p.x) / l; uz = (c.z - p.z) / l; } }
     if (a.mode === 'follow') { sp = clamp(d * 2.2, 0, 2.2); if (d < 0.12) sp = 0; }
     else if (a.mate?.mode === 'follow') { const m = a.mate.p; if (Math.hypot(m.x - p.x, m.z - p.z) > 1.8) sp *= 0.5; }
     if (a.mode === 'queue') sp = Math.min(sp, 0.35 + d * 1.6);

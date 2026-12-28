@@ -1,8 +1,10 @@
 /** DOM interface: loading, menu, heads-up display, map and ticket dialogs. */
 import { LINES, STATIONS, FARE, CARD_PRICE, type LineId, type StationId } from '../data/network';
+import { FACTS, STORIES } from '../data/facts';
 import type { PayBy, Wallet } from '../core/Wallet';
 import type { Quality } from '../gfx/Renderer';
 import type { DayTime } from '../street/Street';
+import { WEATHERS, type Weather } from '../street/weather';
 import { cityMap, routeText, schemaMap } from './map';
 
 type Kid = Node | string | null | false;
@@ -17,16 +19,18 @@ export function h(sel: string, props: Record<string, unknown> = {}, ...kids: Kid
 const badge = (l: LineId) => h('span.badge-l', { style: `background:${LINES[l].color};color:${LINES[l].ink}` }, String(l));
 const rub = (n: number) => `${n} ₽`;
 
-export interface Settings { quality: Quality; volume: number; voice: boolean; time: DayTime; mouse: number }
+export interface Settings { quality: Quality; volume: number; voice: boolean; time: DayTime; weather: Weather; mouse: number }
 export interface Host {
   settings: Settings; wallet: Wallet; here(): StationId | null;
+  /** Stations whose stories have been read. */
+  stories: Set<StationId>;
   apply(s: Partial<Settings>): void;
   begin(id: StationId): void; travel(id: StationId, place: 'street' | 'platform'): void;
   resume(): void; toMenu(): void; sound(n: 'click' | 'coins' | 'print' | 'deny' | 'ok'): void;
 }
-type Modal = 'map' | 'machine' | 'cash' | 'pause' | null;
+type Modal = 'map' | 'machine' | 'cash' | 'pause' | 'story' | null;
 
-const KEYS: [string[], string][] = [[['W', 'A', 'S', 'D'], 'идти'], [['Shift'], 'бежать'], [['E'], 'действие: билет, турникет, сесть'], [['M'], 'схема метро'], [['F'], 'держать: ускорить поездку'], [['T'], 'день, сумерки, ночь'], [['Esc'], 'пауза и настройки']];
+const KEYS: [string[], string][] = [[['W', 'A', 'S', 'D'], 'идти'], [['Shift'], 'бежать'], [['E'], 'действие: билет, кофе, скамья, горка'], [['M'], 'схема метро'], [['F'], 'держать: ускорить поездку'], [['T'], 'день, сумерки, ночь'], [['G'], 'снежок, мороз, метель'], [['Esc'], 'пауза и настройки']];
 const keysGrid = () => h('div.keys-grid', {}, ...KEYS.flatMap(([k, t]) => [h('div', {}, ...k.map((q) => h('kbd', {}, q))), h('span', {}, t)]));
 
 export class UI {
@@ -66,6 +70,7 @@ export class UI {
         h('div.chosen', { 'aria-live': 'polite' }, h('p.from', {}, 'Начнём здесь'), h('div.name', {}, h('b', {}, st.name), ...st.lines.map(badge)), h('p', {}, st.about)),
         h('button.btn.go', { onclick: () => this.host.begin(this.start) }, 'Начать прогулку'),
         this.seg('Время суток', [['day', 'День'], ['dusk', 'Сумерки'], ['night', 'Ночь']], this.host.settings.time, (v) => { this.host.apply({ time: v }); this.drawMenu(); }),
+        this.seg('Погода', WEATHERS, this.host.settings.weather, (v) => { this.host.apply({ weather: v }); this.drawMenu(); }),
         h('p.hints', {}, ...([['WASD', 'идти'], ['E', 'действие'], ['M', 'карта'], ['Esc', 'пауза и настройки']] as const).map(([k, t]) => h('span', {}, h('kbd', {}, k), t)))),
       h('section.mapbox', { 'aria-label': 'Выбор станции' },
         h('header', {}, h('div', {}, h('h2', {}, 'Откуда начать?'), h('p', {}, 'Нажмите на станцию на карте')), h('div.seg', { role: 'group', 'aria-label': 'Вид карты' }, ...([['schema', 'Схема'], ['city', 'На карте города']] as const).map(([m, t]) => h('button', { type: 'button', 'aria-pressed': m === this.menuMap, onclick: () => pickMap(m) }, t)))),
@@ -83,7 +88,7 @@ export class UI {
   }
   money(bump: boolean) {
     const w = this.host.wallet, d = (t: string, v: string) => h(`div${bump ? '.bump' : ''}`, {}, h('small', {}, t), v);
-    this.purse.replaceChildren(...[d('Наличные', rub(w.cash)), w.card !== null && d('Карта «Алтын»', rub(w.card)), w.tickets > 0 && d('Билеты', String(w.tickets))].filter((q): q is HTMLElement => !!q));
+    this.purse.replaceChildren(...[d('Наличные', rub(w.cash)), w.card !== null && d('Карта «Алтын»', rub(w.card)), w.tickets > 0 && d('Билеты', String(w.tickets)), w.honour && d('Почётный пассажир', '★')].filter((q): q is HTMLElement => !!q));
   }
   prompt(text: string | null) {
     if ((text ?? '') === this.promptKey) return; this.promptKey = text ?? '';
@@ -105,9 +110,10 @@ export class UI {
   // ---------- dialogs
   close() { if (!this.modal) return; this.modal = null; this.modalEl.hidden = true; this.modalEl.replaceChildren(); this.host.resume(); }
   private open(kind: Modal, cls: string, title: string, extra: Kid, ...body: Kid[]) {
-    this.modal = kind; this.modalEl.hidden = false;
+    // A dialog that is drawn again after a choice keeps the focus on the same button.
+    const old = document.activeElement, was = this.modal === kind && old && this.modalEl.contains(old) ? old.textContent : null; this.modal = kind; this.modalEl.hidden = false;
     this.modalEl.replaceChildren(h(`div.card${cls}`, { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('header', {}, h('h2', {}, title), extra, h('button.x', { 'aria-label': 'Закрыть', onclick: () => this.close() }, '×')), ...body));
-    this.modalEl.querySelector<HTMLElement>('button:not(.x)')?.focus({ preventScroll: true });
+    const all = [...this.modalEl.querySelectorAll<HTMLElement>('button:not(.x)')]; (all.find((q) => q.textContent === was) ?? all.find((q) => kind === 'pause' && q.className === 'btn') ?? all[0])?.focus({ preventScroll: true });
   }
 
   showMap(sel: StationId | null = null, mode: 'schema' | 'city' = 'schema') {
@@ -127,15 +133,24 @@ export class UI {
   showPause() {
     const s = this.host.settings, re = (p: Partial<Settings>) => { this.host.apply(p); this.showPause(); };
     const range = (t: string, v: number, min: number, max: number, set: (v: number) => void) => h('label.row', {}, h('span', {}, t), h('input', { type: 'range', min, max, step: 0.05, value: v, oninput: (e: Event) => set(+(e.target as HTMLInputElement).value) }));
-    this.open('pause', '.narrow', 'Пауза', null, h('div', { style: 'padding:6px 24px 26px;display:grid;gap:22px' },
-      h('div.rows', {},
+    this.open('pause', '', 'Пауза', null, h('div.pause', {},
+      h('div', {}, h('div.rows', {},
         this.seg('Графика', [['low', 'Быстрая'], ['medium', 'Средняя'], ['high', 'Высокая']], s.quality, (quality) => re({ quality })),
         this.seg('Время суток', [['day', 'День'], ['dusk', 'Сумерки'], ['night', 'Ночь']], s.time, (time) => re({ time })),
+        this.seg('Погода', WEATHERS, s.weather, (weather) => re({ weather })),
         this.seg('Голос диктора', [['on', 'Включён'], ['off', 'Выключен']], s.voice ? 'on' : 'off', (v) => re({ voice: v === 'on' })),
         range('Громкость', s.volume, 0, 1, (volume) => this.host.apply({ volume })), range('Скорость мыши', s.mouse, 0.3, 2.5, (mouse) => this.host.apply({ mouse }))),
-      keysGrid(),
-      h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('button.btn', { onclick: () => this.close() }, 'Продолжить'), h('button.btn.alt', { onclick: () => this.showMap() }, 'Карта метро'), h('button.btn.alt', { onclick: () => { this.modal = null; this.modalEl.hidden = true; this.host.toMenu(); } }, 'В начало'))));
-    (this.modalEl.firstElementChild as HTMLElement).style.maxWidth = '620px';
+      this.stories()), keysGrid(),
+      h('div.foot', {}, h('button.btn', { onclick: () => this.close() }, 'Продолжить'), h('button.btn.alt', { onclick: () => this.showMap() }, 'Карта метро'), h('button.btn.alt', { onclick: () => { this.modal = null; this.modalEl.hidden = true; this.host.toMenu(); } }, 'В начало'))));
+    (this.modalEl.firstElementChild as HTMLElement).style.maxWidth = '980px';
+  }
+
+  private stories() { const n = this.host.stories; return h('div.stories', {}, h('span', {}, `Истории города: ${n.size} из ${STORIES}`), h('div.beads', { 'aria-hidden': 'true' }, ...(Object.keys(FACTS) as StationId[]).map((id) => h(`i${n.has(id) ? '.on' : ''}`, { title: STATIONS[id].name })))); }
+  /** What the stand near the exit tells. */
+  showStory(id: StationId, fresh: boolean) {
+    const f = FACTS[id], all = this.host.stories.size === STORIES;
+    this.open('story', '.narrow.story', f.title, null, h('div.body', {}, h('p', {}, f.text), h('p.fine', {}, `Источник: ${f.from}`), this.stories(),
+      ...(all ? [h('p.prize', {}, fresh ? 'Прочитаны все истории! Теперь вы почётный пассажир: турникеты пропускают вас бесплатно.' : 'Вы почётный пассажир: турникеты пропускают вас бесплатно.')] : []), h('button.btn', { onclick: () => this.close() }, all ? 'Спасибо' : 'Идти дальше')));
   }
 
   /** Ticket machine: pick a product, pick a way to pay, take it. */

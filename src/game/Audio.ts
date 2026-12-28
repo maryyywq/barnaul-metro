@@ -5,7 +5,7 @@ import { clamp } from '../core/math';
 export interface Mix {
   /** Train being ridden or nearest one: speed m/s, distance m, player aboard. */
   speed: number; dist: number; aboard: boolean;
-  street: number; hall: number; escalator: number; car: { d: number; v: number };
+  street: number; /** Strength of a blizzard, 0..1. */ wind: number; hall: number; escalator: number; car: { d: number; v: number };
 }
 
 export class AudioEngine {
@@ -39,6 +39,7 @@ export class AudioEngine {
     loop('wind', 'bandpass', 700, 0.6);
     loop('street', 'lowpass', 420, 0.4);
     loop('gust', 'bandpass', 380, 1.4);
+    loop('whistle', 'bandpass', 900, 11);
     loop('car', 'lowpass', 600, 0.6, [['sawtooth', 62, 0.05]]);
     loop('hall', 'lowpass', 170, 0.5, [['sine', 100, 0.05]]);
     loop('esc', 'bandpass', 240, 2.2, [['triangle', 74, 0.16]]);
@@ -56,7 +57,7 @@ export class AudioEngine {
     const v = clamp(m.speed / 17, 0, 1.2), near = m.aboard ? 1 : clamp(1 - m.dist / 75, 0, 1) ** 1.6;
     this.to('rumble', v * near * (m.aboard ? 0.55 : 0.9), 80 + v * 170); this.to('motor', Math.min(1, v * 3) * (1 - v * 0.55) * near * 0.13, 250 + v * 1100, [110 + v * 520, 222 + v * 1046]);
     this.to('wind', v * v * near * (m.aboard ? 0.05 : 0.2), 500 + v * 700);
-    this.to('street', m.street * 0.1); this.to('gust', m.street * (0.035 + 0.03 * Math.sin(t * 0.31) + 0.02 * Math.sin(t * 0.83)), 330 + 120 * Math.sin(t * 0.23));
+    this.to('street', m.street * 0.1); const gust = 0.5 + 0.3 * Math.sin(t * 0.31) + 0.2 * Math.sin(t * 0.83); this.to('gust', m.street * (0.07 * gust + m.wind * (0.12 + 0.16 * gust)), 330 + 120 * Math.sin(t * 0.23) + m.wind * 160 * gust); this.to('whistle', m.street * m.wind * 0.1 * gust * gust, 760 + 420 * gust);
     this.to('car', m.street * clamp(1 - m.car.d / 26, 0, 1) ** 2 * (0.05 + m.car.v * 0.025), 260 + m.car.v * 55, [40 + m.car.v * 5]);
     this.to('hall', m.hall * 0.09); this.to('esc', m.escalator * 0.12);
     this.wet.gain.setTargetAtTime(m.aboard ? 0.06 : m.street > 0.5 ? 0.02 : 0.34, this.ctx.currentTime, 0.3);
@@ -86,6 +87,14 @@ export class AudioEngine {
     else if (s === 'train') this.burst(190, 0.08, 0.3 * k, 'lowpass');
     else { this.burst(420, 0.06, 0.22 * k, 'lowpass'); this.burst(2300, 0.025, 0.05 * k); }
   }
+  /** Sounds of the street, softer and duller with the distance. */
+  outdoors(kind: 'boom' | 'bell' | 'wings', d: number) {
+    if (kind === 'boom') { this.burst(75 + Math.random() * 35, 1.5, 0.55, 'lowpass'); this.burst(240, 0.5, 0.12, 'lowpass', 0.02); for (let i = 0; i < 9; i++) this.burst(2200 + Math.random() * 1500, 0.035, 0.018, 'bandpass', 0.5 + Math.random() * 0.9, 2); }
+    else if (kind === 'bell') { const k = 1.6 / (1 + (d / 28) ** 1.6), base = 196; [[0, 1], [1.5, 1], [3, 1], [4.5, 1.335], [5.1, 1.5], [5.7, 2], [6.3, 1.5], [6.9, 1.335], [7.5, 1], [8.1, 1.5], [8.7, 2], [9.6, 1]].forEach(([at, f]) => { for (const [h, v, l] of [[0.5, 0.5, 5], [1, 1, 3.6], [1.19, 0.55, 2.4], [1.5, 0.35, 1.8], [2, 0.5, 1.4], [2.66, 0.2, 0.8], [4.1, 0.1, 0.35]]) this.tone(base * f * h, at, l, 0.045 * k * v); }); }
+    else if (d < 22) for (let i = 0; i < 16; i++) this.burst(620 + Math.random() * 500, 0.05, 0.11 * (1 - d / 22), 'bandpass', i * 0.052 + Math.random() * 0.03, 1.4);
+  }
+  /** Down the ice: a long hiss that gets higher with the speed, and a soft landing in the snow. */
+  glide() { for (let i = 0; i < 9; i++) { const k = Math.sin((Math.PI * (i + 1)) / 10); this.burst(700 + 900 * k, 0.5, 0.13 * k, 'bandpass', i * 0.36, 0.8); this.burst(170, 0.45, 0.24 * k, 'lowpass', i * 0.36); } this.burst(1200, 0.4, 0.12, 'bandpass', 3.5, 0.6); }
   gong() { [523.25, 659.25, 783.99].forEach((h, i) => { this.tone(h, i * 0.23, 1.3, 0.09); this.tone(h * 2, i * 0.23, 0.7, 0.02); }); }
   /** vol falls with the distance to the train. */
   doors(open: boolean, vol: number) { if (vol < 0.02) return; this.burst(2600, 0.45, 0.1 * vol, 'highpass'); this.burst(300, 0.12, 0.45 * vol, 'lowpass', open ? 1.35 : 1.5); }

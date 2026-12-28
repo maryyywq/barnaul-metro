@@ -3,16 +3,20 @@ import * as THREE from 'three';
 import { Renderer, type Quality } from '../gfx/Renderer';
 import { LightRig, makeEnv, type Rig } from '../gfx/LightRig';
 import { warmSurfaces } from '../gfx/textures';
-import { LINES, STATIONS, nextStation, type StationId } from '../data/network';
+import { FACTS, STORIES } from '../data/facts';
+import { FARE, LINES, STATIONS, nextStation, type StationId } from '../data/network';
 import { HALL_B, Station } from '../world/Station';
 import { Tunnels } from '../world/Tunnels';
 import { HINT, wayAt } from '../world/ways';
+import { vending } from '../world/fittings';
 import { hallRig, transferRig, trainRig, vestRig } from '../world/Rigs';
 import type { Gate } from '../world/Gates';
 import { GROUND, RISE } from '../world/layout';
 import { Dispatcher, type Track } from '../train/Dispatcher';
 import { TRAIN_HALF, type Slot } from '../train/Train';
 import { Crowd } from '../people/Crowd';
+import { Breath } from '../people/Breath';
+import { AIR, WEATHERS } from '../street/weather';
 import { Director } from '../people/Director';
 import { Player } from '../core/Player';
 import { Wallet } from '../core/Wallet';
@@ -22,7 +26,7 @@ import { UI, type Host, type Settings } from '../ui/UI';
 
 type Zone = 'street' | 'vest' | 'hall' | 'transfer' | 'train';
 interface Action { text: string; run(): void }
-const COFFEE = 120, STORE = 'barnaul-metro';
+const COFFEE = 120, INSTANT = 60, STORE = 'barnaul-metro', DIARY = 'barnaul-metro-stories';
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -30,6 +34,8 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export class Game implements Host {
   readonly R: Renderer;
   readonly scene = new THREE.Scene();
+  /** Reflections under the ground: a room with light strips. */
+  private hallEnv: THREE.Texture | null = null;
   readonly player = new Player();
   readonly wallet = new Wallet();
   readonly audio = new AudioEngine();
@@ -37,20 +43,22 @@ export class Game implements Host {
   readonly ui: UI;
   readonly dispatcher: Dispatcher;
   readonly director: Director;
-  settings: Settings = { quality: 'medium', volume: 0.7, voice: true, time: 'dusk', mouse: 1 };
+  readonly stories = new Set<StationId>();
+  settings: Settings = { quality: 'medium', volume: 0.7, voice: true, time: 'dusk', weather: 'snow', mouse: 1 };
   station: Station | null = null;
   /** Track whose train carries the player. */
   riding: Track | null = null;
   playing = false;
   time = 0;
   zone: Zone = 'street';
-  private lights!: LightRig; private crowd = new Crowd(); private tunnels!: Tunnels;
+  private lights!: LightRig; private crowd = new Crowd(); private breath = new Breath(); private tunnels!: Tunnels;
   private seatSlot: Slot | null = null; private hallSeat: { taken: boolean } | null = null;
   private paid = false; private action: Action | null = null; private nextUp: { id: StationId; ready: Promise<Station>; got: Station | null } | null = null;
   private busy = false; private last = 0; private boardT = 0; private hot = 0; private coffee = 0; private frames = 0; private lastPlate = ''; private vis = { d: 999, speed: 0 }; private warned = 0; private readonly focus = new THREE.Vector3();
 
   constructor(private canvas: HTMLCanvasElement, root: HTMLElement) {
-    try { Object.assign(this.settings, JSON.parse(localStorage.getItem(STORE) ?? '{}')); } catch { /* storage may be blocked */ }
+    try { Object.assign(this.settings, JSON.parse(localStorage.getItem(STORE) ?? '{}')); for (const id of JSON.parse(localStorage.getItem(DIARY) ?? '[]')) if (id in FACTS) this.stories.add(id); } catch { /* storage may be blocked */ }
+    this.wallet.honour = this.stories.size === STORIES;
     this.ui = new UI(root, this);
     this.R = new Renderer(canvas);
     this.director = new Director(this.crowd);
@@ -74,7 +82,7 @@ export class Game implements Host {
     ui.progress(0.03, 'Загружаем шрифты');
     await Promise.all(['700 20px "Onest Variable"', '700 20px "Unbounded Variable"'].map((f) => document.fonts.load(f, 'Жж')));
     this.R.setQuality(this.settings.quality);
-    this.scene.environment = makeEnv(this.R.gl);
+    this.scene.environment = this.hallEnv = makeEnv(this.R.gl);
     this.lights = new LightRig(this.scene, this.R.shadowSize);
     this.R.gl.shadowMap.autoUpdate = false;
     ui.progress(0.08, 'Полируем мрамор и гранит');
@@ -82,7 +90,7 @@ export class Game implements Host {
     ui.progress(0.43, 'Собираем пассажиров'); await frame(); await this.crowd.load();
     ui.progress(0.44, 'Выводим поезда из депо'); await frame();
     for (const t of this.dispatcher.trains()) { this.scene.add(t.group); await frame(); }
-    this.tunnels = new Tunnels(); this.tunnels.group.traverse((o) => o.layers.set(1)); this.scene.add(this.tunnels.group, this.crowd.group);
+    this.tunnels = new Tunnels(); this.tunnels.group.traverse((o) => o.layers.set(1)); this.scene.add(this.tunnels.group, this.crowd.group, this.breath.points);
     this.audio.volume = this.settings.volume; this.voice.enabled = this.settings.voice; this.voice.volume = this.settings.volume; this.player.sensitivity = this.settings.mouse;
     await this.open('sovetov', (k) => ui.progress(0.5 + k * 0.3, 'Строим станцию'));
     ui.progress(0.82, 'Настраиваем свет');
@@ -109,18 +117,21 @@ export class Game implements Host {
     this.attach(st, null);
   }
 
+  /** Not written inside attach(): a function made there would keep the previous station, and through it all the stations before, in memory. */
+  private readonly noise: Station['street']['noise'] = (kind, d) => this.audio.outdoors(kind, d);
+
   /** Swap the world for another station. keep: the track the player is riding on. */
   private attach(st: Station, keep: Track | null) {
     const old = this.station;
     this.director.clear(keep);
     this.station = st; this.scene.add(st.group);
-    st.street.setTime(this.settings.time);
+    st.street.setTime(this.settings.time, this.settings.weather); st.street.noise = this.noise; this.lights.refresh();
     this.dispatcher.open(st, keep);
     this.riding = keep ? this.dispatcher.tracks.find((t) => t.train === keep.train) ?? null : null;
     this.tunnels.setTracks(st.halls.flatMap((h) => [{ x: h.ox - 7.5, side: -1 as const }, { x: h.ox + 7.5, side: 1 as const }]), true);
     this.director.enter(st, this.dispatcher.tracks, this.riding);
     this.boardT = 0;
-    if (old) { this.scene.remove(old.group); setTimeout(() => old.dispose(), 400); }
+    if (old) { this.scene.remove(old.group); setTimeout((s: Station) => s.dispose(), 400, old); }
   }
 
   /** Build the next station piece by piece while the train is moving. */
@@ -148,11 +159,11 @@ export class Game implements Host {
   apply(s: Partial<Settings>) {
     Object.assign(this.settings, s);
     try { localStorage.setItem(STORE, JSON.stringify(this.settings)); } catch { /* storage may be blocked */ }
-    if (s.quality) { this.R.setQuality(s.quality as Quality); this.lights.sun.shadow.mapSize.setScalar(this.R.shadowSize); this.lights.sun.shadow.map?.dispose(); this.lights.sun.shadow.map = null; }
+    if (s.quality) { this.R.setQuality(s.quality as Quality); this.lights.resize(this.R.shadowSize); }
     if (s.volume !== undefined) { this.audio.setVolume(s.volume); this.voice.volume = s.volume; }
     if (s.voice !== undefined) { this.voice.enabled = s.voice; if (!s.voice) this.voice.stop(); }
     if (s.mouse !== undefined) this.player.sensitivity = s.mouse;
-    if (s.time) this.station?.street.setTime(s.time);
+    if (s.time || s.weather) this.station?.street.setTime(this.settings.time, this.settings.weather);
   }
   begin(id: StationId) { this.audio.start(); this.audio.click(); void this.travel(id, 'street'); }
   async travel(id: StationId, place: 'street' | 'platform') {
@@ -204,6 +215,7 @@ export class Game implements Host {
       if (e.code === 'KeyE') this.action?.run();
       else if (e.code === 'KeyM') { this.dialog(() => this.ui.showMap()); }
       else if (e.code === 'KeyT') { const o = ['day', 'dusk', 'night'] as const, n = o[(o.indexOf(this.settings.time) + 1) % 3]; this.apply({ time: n }); this.ui.toast({ day: 'День', dusk: 'Сумерки', night: 'Ночь' }[n], '', 1.6); }
+      else if (e.code === 'KeyG') { const i = (WEATHERS.findIndex(([w]) => w === this.settings.weather) + 1) % WEATHERS.length, [weather, name] = WEATHERS[i]; this.apply({ weather }); this.ui.toast(`${name}, ${-AIR[weather].degrees > 0 ? '−' : '+'}${Math.abs(AIR[weather].degrees)}°`, '', 1.8); }
       else if (e.code === 'Escape' && !p.locked) this.dialog(() => this.ui.showPause());
     });
     window.addEventListener('keyup', (e) => p.keys.delete(e.code));
@@ -233,18 +245,29 @@ export class Game implements Host {
       return best && { text: 'Сесть', run: () => { const s = best!; s.who = 'player'; this.seatSlot = s; const [x, z] = t.toWorld(s.x, s.z); p.sit({ x, y: t.oy, z, ry: s.ry + (t.dir > 0 ? 0 : Math.PI) }); } };
     }
     if (p.y > GROUND - 1) {
-      if (st.street.kiosk && faces(...st.street.kiosk, 2.6)) return { text: `Купить кофе, ${COFFEE} ₽`, run: () => { if (this.coffee > 0) { this.ui.toast('Стаканчик ещё полный'); return; } if (this.wallet.spend(COFFEE)) { this.coffee = 40; this.audio.coins(); this.ui.toast('Горячий кофе в морозный вечер. Спасибо!', 'good'); } } };
+      const sl = st.street.slide; if (sl && p.y > GROUND + 2 && Math.hypot(sl.top[0] - p.x, sl.top[1] - p.z) < 1.7) return p.sliding ? null : { text: 'Скатиться с горки', run: () => this.slideDown() };
+      if (faces(...st.street.stand, 2.4)) return { text: 'Прочитать историю места', run: () => this.read(st.info.id) };
+      if (st.street.kiosk && faces(...st.street.kiosk, 2.6)) return this.cup(COFFEE, { day: 'Горячий кофе в морозный день. Спасибо!', dusk: 'Горячий кофе в морозный вечер. Спасибо!', night: 'Горячий кофе в морозную ночь. Спасибо!' }[this.settings.time]);
       return null;
     }
     if (p.y > RISE - 0.5 && p.y < RISE + 0.5) {
       const GATE_Z = st.layout.gateZ, g = st.gates.list.find((q) => q.kind === 'in' && p.z < GATE_Z && faces(q.x - 0.2, GATE_Z - 0.6, 1.5, 0.2) && Math.abs(q.x - p.x) < 0.62);
-      if (g) return this.paid ? null : { text: this.wallet.card !== null && this.wallet.card >= 40 ? 'Приложить карту «Алтын»' : this.wallet.tickets ? 'Приложить билет' : 'Приложить билет (его пока нет)', run: () => this.tap(g) };
+      if (g) return this.paid ? null : { text: this.wallet.honour ? 'Пройти как почётный пассажир' : this.wallet.card !== null && this.wallet.card >= FARE ? 'Приложить карту «Алтын»' : this.wallet.tickets ? 'Приложить билет' : 'Приложить билет (его пока нет)', run: () => this.tap(g) };
       if (st.layout.machines.some((m) => faces(m.x, m.z, 2.1))) return { text: 'Билетный автомат', run: () => this.dialog(() => this.ui.showMachine()) };
+      const v = vending(st.layout); if (faces(v.x, v.z, 1.7)) return this.cup(INSTANT, 'Кофе из автомата. Осторожно, горячий!');
       if (st.layout.windows.some((w) => faces(w.x, w.z, 1.9))) return { text: 'Обратиться в кассу', run: () => this.dialog(() => this.ui.showCash()) };
       return null;
     }
     if (p.y < 1) for (const h of st.halls) for (const s of h.seats) if (!s.taken && faces(s.x, s.z, 1.3, 0.4)) return { text: 'Сесть на скамью', run: () => { s.taken = true; this.hallSeat = s; p.sit({ x: s.x, y: 0, z: s.z, ry: s.ry }); } };
     return null;
+  }
+  private slideDown() { this.player.glide(this.station!.street.slide!.path); this.audio.glide(); }
+  private cup(price: number, thanks: string): Action {
+    return { text: `Купить кофе, ${price} ₽`, run: () => { if (this.coffee > 0) { this.ui.toast('Стаканчик ещё полный'); return; } if (this.wallet.spend(price)) { this.coffee = 40; this.audio.coins(); this.ui.toast(thanks, 'good'); } } };
+  }
+  private read(id: StationId) {
+    const fresh = !this.stories.has(id); this.stories.add(id); try { localStorage.setItem(DIARY, JSON.stringify([...this.stories])); } catch { /* storage may be blocked */ }
+    if (this.stories.size === STORIES && !this.wallet.honour) { this.wallet.honour = true; this.wallet.onChange(); } if (fresh) this.audio.ok(); else this.audio.click(); this.dialog(() => this.ui.showStory(id, fresh));
   }
   private tap(g: Gate) {
     const r = this.wallet.tap();
@@ -279,8 +302,10 @@ export class Game implements Host {
   private idle(dt: number) {
     this.time += dt; this.director.clock = this.time; if (!this.station) return;
     this.dispatcher.update(dt); this.station.gates.update(dt); this.director.update(dt, this.dispatcher.tracks, 999, 0, 0);
-    const a = this.time * 0.05, c = this.R.camera, p = this.player; p.x = 30 + Math.sin(a) * 6; p.z = -66 + Math.cos(a) * 5; p.y = GROUND; c.rotation.order = 'YXZ';
-    c.position.set(p.x, GROUND + 6.4, p.z); c.rotation.set(0.04, -0.75 + Math.sin(a * 0.9) * 0.5, 0);
+    // The camera drifts above the place where walks begin and keeps the entrance and the landmark in view.
+    const [sx, sz, tx, tz] = this.station.street.spawn, d = Math.hypot(tx - sx, tz - sz), ux = (tx - sx) / d, uz = (tz - sz) / d, a = this.time * 0.05, side = Math.sin(a) * 5, c = this.R.camera, p = this.player;
+    p.x = sx - ux * 2 - uz * side; p.z = sz - uz * 2 + ux * side; p.y = GROUND; c.rotation.order = 'YXZ';
+    c.position.set(p.x, GROUND + 6.2 + Math.sin(a * 0.7) * 0.8, p.z); c.rotation.set(0.035, Math.atan2(-ux, -uz) + Math.sin(a * 0.9) * 0.16, 0);
   }
 
   step(dt: number) {
@@ -291,7 +316,7 @@ export class Game implements Host {
     for (let i = 0; i < n; i++) this.ride(dt);
     if (this.station !== st) return;
     const inside = this.riding, sealed = inside && inside.train.door < 0.3, z0 = p.z;
-    p.update(dt, st.world, sealed ? inside.train.boxes : null, !!this.ui.modal);
+    p.update(dt, st.world, sealed ? inside.train.boxes : null, !!this.ui.modal); if (!p.sliding && p.y > GROUND + 0.5 && st.street.slide?.steep(p.x, p.z)) this.slideDown();
     st.gates.update(dt); this.gateRules(z0);
     this.director.push(p, dt);
     if (inside && sealed) { const [lx, lz] = inside.train.toLocal(p.x, p.z), [x, z] = inside.train.toWorld(clamp(lx, -1, 1), clamp(lz, -TRAIN_HALF + 1.5, TRAIN_HALF - 1.5)); p.x = x; p.z = z; }
@@ -331,10 +356,10 @@ export class Game implements Host {
     else if (this.zone === 'street') ui.setWhere(null, info.name, 'Улица'); else if (this.zone === 'vest') ui.setWhere(null, info.name, 'Вестибюль'); else if (this.zone === 'transfer') ui.setWhere(null, info.name, 'Переход между линиями'); else ui.setWhere(hall.line, info.name, LINES[hall.line].name);
     const plate = `${info.id}${this.zone === 'hall' ? hall.line : this.zone}`;
     if (this.zone !== 'vest' && this.zone !== 'transfer' && this.zone !== 'train' && plate !== this.lastPlate) { this.lastPlate = plate; ui.plate(info.name, this.zone === 'street' ? `Выход ${p.x > 0 ? 1 : 2}. ${info.exits[p.x > 0 ? 0 : 1]}` : hall.spec ? info.theme : ''); }
-    const w = this.wallet, ticket = w.tickets > 0 || (w.card ?? 0) >= 40;
+    const w = this.wallet, ticket = w.tickets > 0 || (w.card ?? 0) >= FARE;
     if (r) ui.setTask(moving ? 'Едем. Можно сесть или постоять у окна.' : r.state === 'arriving' ? 'Подъезжаем к станции.' : nx ? 'Поезд отправится через несколько секунд.' : 'Поезд дальше не идёт: выйдите на платформу.', moving ? [['F', 'держать, чтобы ускорить']] : []);
-    else if (this.zone === 'street') ui.setTask(`Вход в метро — ${HINT[wayAt(info.id, p.x).house]}. Ищите красный знак «М».`, [['M', 'карта метро'], ['T', 'время суток']]);
-    else if (this.zone === 'vest') ui.setTask(p.z > st.layout.gateZ ? 'Эскалатор вниз — к поездам, выход в город — правые турникеты.' : ticket ? 'Приложите билет к турникету слева от будки.' : 'Купите билет в автомате или в кассе.', [['M', 'карта метро']]);
+    else if (this.zone === 'street') ui.setTask(`Вход в метро — ${HINT[wayAt(info.id, p.x).house]}. Ищите красный знак «М».${this.stories.has(info.id) ? '' : ' Рядом стоит стенд с историей места.'}`, [['M', 'карта метро'], ['T', 'время суток'], ['G', 'погода']]);
+    else if (this.zone === 'vest') ui.setTask(p.z > st.layout.gateZ ? `${st.layout.lanes.length ? 'Эскалатор' : 'Лестница'} вниз — к поездам, выход в город — правые турникеты.` : ticket ? 'Приложите билет к турникету справа от будки.' : 'Купите билет в автомате или в кассе.', [['M', 'карта метро']]);
     else ui.setTask(this.zone === 'transfer' ? 'Идите по указателям на другую линию.' : 'Время до поезда — на табло над платформой.', [['M', 'карта метро']]);
     // Departure boards tick once a second.
     this.boardT -= dt; if (this.boardT <= 0) { this.boardT = 1; const d = new Date(); for (const t of this.dispatcher.tracks) { st.halls.find((q) => q.line === t.line)!.board(t.dir, this.dispatcher.eta(t), d, t.since); if (this.riding === t) this.dispatcher.refresh(t, Math.floor(this.time) % 2 === 0); } }
@@ -358,7 +383,7 @@ export class Game implements Host {
     else if (y > 11.4) { a = vestRig(st.look); b = st.street.rig(p.x, p.z); k = smooth(11.6, 15.6, y); }
     else if (p.z > 43) { a = base; b = transferRig(HALL_B); k = smooth(0.8, 5, y); }
     else { a = base; b = vestRig(st.look); k = smooth(1.5, 9.5, y); }
-    this.lights.apply(a, b, k, this.focus.set(p.x, y, p.z));
+    this.lights.apply(a, b, k, this.focus.set(p.x, y, p.z)); this.scene.environment = street && y > 13.6 ? st.street.env(this.R.gl) : this.hallEnv;
     // The middle of a long shaft is far from the lamps of both halls.
     if (!r && share > 0 && share < 1) this.lights.follow(cam.position, Math.min(1, Math.min(share, 1 - share) * shaft.depth * 0.22));
     this.R.exposure = this.lights.exposure; this.R.bloom = this.lights.bloom; this.R.aoAmount = this.lights.ao;
@@ -368,12 +393,15 @@ export class Game implements Host {
     if (vest) st.escalators.update(this.time); if (vest || st.transfer.visible) for (const f of st.tick) f(this.time);
     if (hallsOn) for (const f of hall.tick) f(this.time, dt);
     if (street) st.street.update(this.time, dt, cam, p.x, p.z);
-    this.crowd.update(cam, dt, this.R.mirrorY, shaft, upper);
+    // The wide shadow map needs all trees at once, also those behind the camera.
+    const wide = street && this.lights.stale; if (wide) { st.street.whole(true, cam); this.R.gl.shadowMap.needsUpdate = true; } this.lights.look(cam);
+    this.crowd.update(cam, dt, this.R.mirrorY, shaft, upper); this.breath.update(this.time, dt, cam, this.crowd.people, street && y > 14 ? { snow: 0.7, frost: 1.25, storm: 0.45 }[st.street.weather] : 0, st.street.snowColor, this.R.gl.domElement.height, p.moving);
     // Sound
     let near = r; if (!near) { let bd = 1e9; for (const t of this.dispatcher.tracks) if (t.train.present) { const d = this.trackDist(t); if (d < bd) { bd = d; near = t; } } }
     this.vis.d = near ? this.trackDist(near) : 999; this.vis.speed = near ? near.train.speed : 0;
     const outdoors = this.playing ? smooth(11.5, 15.5, y) : 0.6;
-    this.audio.update(dt, this.time, { speed: this.vis.speed, dist: y > 8 ? 999 : this.vis.d, aboard: !!r, street: outdoors, hall: r ? 0.15 : 1 - outdoors, escalator: r ? 0 : clamp(1 - Math.max(0, Math.abs(p.z + 60) - 10) / 22, 0, 1) * (Math.abs(p.x) < 14 ? 1 : 0) * (1 - outdoors), car: outdoors > 0.05 ? st.street.traffic.nearest(p.x, p.z) : { d: 999, v: 0 } });
+    this.audio.update(dt, this.time, { speed: this.vis.speed, dist: y > 8 ? 999 : this.vis.d, aboard: !!r, street: outdoors, wind: AIR[st.street.weather].veil, hall: r ? 0.15 : 1 - outdoors, escalator: r ? 0 : clamp(1 - Math.max(0, Math.abs(p.z + 60) - 10) / 22, 0, 1) * (Math.abs(p.x) < 14 ? 1 : 0) * (1 - outdoors), car: outdoors > 0.05 ? st.street.traffic.nearest(p.x, p.z) : { d: 999, v: 0 } });
     this.R.render(this.scene, this.time);
+    if (wide) st.street.whole(false, cam);
   }
 }

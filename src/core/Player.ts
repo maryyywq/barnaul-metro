@@ -21,7 +21,21 @@ export class Player implements Body {
     const k = 0.0021 * this.sensitivity;
     this.yaw -= dx * k; this.pitch = clamp(this.pitch - dy * k, -1.45, 1.45);
   }
-  place(x: number, y: number, z: number, yaw: number) { this.x = x; this.y = this.eye = y; this.z = z; this.yaw = yaw; this.pitch = 0; this.vx = this.vz = this.vy = 0; this.seat = null; this.eyeH = EYE; }
+  place(x: number, y: number, z: number, yaw: number) { this.x = x; this.y = this.eye = y; this.z = z; this.yaw = yaw; this.pitch = 0; this.vx = this.vz = this.vy = 0; this.seat = this.chute = null; this.eyeH = EYE; }
+  /** Way down an ice slide: points from the top to the end, metres done and speed. */
+  private chute: { p: [number, number, number][]; d: number; v: number } | null = null;
+  get sliding() { return !!this.chute; }
+  /** Sit down on the ice and go; the way starts at the point next to the feet. */
+  glide(p: [number, number, number][]) {
+    let d = 0, best = 1e9, at = 0; for (let i = 1; i < p.length; i++) { const [a, b] = [p[i - 1], p[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), h = Math.hypot(b[0] - a[0], b[2] - a[2]), t = clamp(((this.x - a[0]) * (b[0] - a[0]) + (this.z - a[2]) * (b[2] - a[2])) / (h * h), 0, 1), q = Math.hypot(a[0] + (b[0] - a[0]) * t - this.x, a[2] + (b[2] - a[2]) * t - this.z); if (q < best) { best = q; at = d + l * t; } d += l; }
+    this.seat = null; this.chute = { p, d: at, v: 1.1 }; this.yaw = Math.atan2(p[0][0] - p[p.length - 1][0], p[0][2] - p[p.length - 1][2]); this.pitch = -0.12;
+  }
+  private slip(dt: number) {
+    const c = this.chute!, { p } = c; let d = c.d, i = 1, l = 0; for (; i < p.length; i++) { const a = p[i - 1], b = p[i]; l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); if (d <= l) break; d -= l; }
+    if (i === p.length) { const e = p[i - 1]; this.x = e[0]; this.y = this.eye = e[1]; this.z = e[2]; this.chute = null; return; }
+    const a = p[i - 1], b = p[i], t = d / l, drop = (a[1] - b[1]) / l; c.v = clamp(c.v + (9.8 * (drop - 0.05) - (drop < 0.12 ? 1.35 : 0)) * dt, 0.9, 9); c.d += c.v * dt;
+    this.x = a[0] + (b[0] - a[0]) * t; this.y = a[1] + (b[1] - a[1]) * t; this.z = a[2] + (b[2] - a[2]) * t; this.vx = this.vz = this.vy = 0; this.eyeH = damp(this.eyeH, 0.92, 9, dt); this.eye = damp(this.eye, this.y, 24, dt); this.bobK = damp(this.bobK, c.v * 0.05, 8, dt); this.bob += dt * 9; this.surface = 'snow';
+  }
   /** Standing on something that carries people. */
   belt = false;
   get moving() { return Math.hypot(this.vx, this.vz) > 0.4; }
@@ -29,6 +43,7 @@ export class Player implements Body {
   /** only: collide with these boxes alone (inside a moving train). */
   update(dt: number, world: World, only: Box[] | null, frozen: boolean) {
     const k = this.keys, f = frozen ? 0 : (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0), s = frozen ? 0 : (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    if (this.chute) { this.slip(dt); return; }
     if (this.seat) {
       if (f || s) { this.stand(); } else { this.x = this.seat.x; this.z = this.seat.z; this.y = this.seat.y; this.eyeH = damp(this.eyeH, 1.18, 6, dt); this.eye = this.y; this.bobK = damp(this.bobK, 0, 8, dt); return; }
     }
