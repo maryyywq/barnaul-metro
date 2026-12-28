@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { archPts, type P2 } from '../gfx/Builder';
 import { M, lamp, steel, darkSteel, glass, gold } from '../gfx/materials';
-import { DISPLAY, logo, mapPoster, panel, textSign } from '../gfx/signs';
+import { DISPLAY, clockFace, logo, mapPoster, panel, textSign } from '../gfx/signs';
 import { foliage } from '../world/parts';
 import type { SurfaceKind } from '../gfx/textures';
 import { GROUND as G } from '../world/layout';
@@ -62,7 +62,7 @@ const HOUSES: Record<Exclude<HouseKind, 'dome' | 'court'>, (h: House) => void> =
     const { b } = h.c, { w, L } = h, wh = snowy('plaster', 0xe9e8e3), red = snowy('plaster', 0xc23a2b), dk = darkSteel(), gl = glass(0xa9c6cf, 0.24), H = 3.3;
     b.box(wh, -w, H / 2, -L / 2, 0.36, H, L); for (const [z, r] of [[-L * 0.3, 0.8], [-L * 0.55, 0.55], [-L * 0.75, 0.38]]) for (const e of SIDES) { b.cyl(lamp(0xffe6bc, 1.0), -w + e * 0.19, 1.9, z, r, r, 0.03, 30, { rz: PI2 }); b.torus(red, -w + e * 0.2, 1.9, z, r, 0.06, 30, { ry: PI2 }); }
     b.box(gl, w, 1.9, -L / 2, 0.05, 2.7, L); b.box(wh, w, 0.28, -L / 2, 0.3, 0.6, L); for (let i = 0; i <= 6; i++) b.box(dk, w, 1.9, -(L * i) / 6, 0.08, 2.7, 0.08); b.box(wh, 0, H / 2, -L, w * 2 + 0.36, H, 0.36);
-    b.box(wh, 0.6, H + 0.22, -L / 2 + 0.9, w * 2 + 2.4, 0.44, L + 2.8, { bevel: 0.04 }); b.box(red, 0.6, H + 0.22, 2.32, w * 2 + 2.42, 0.46, 0.08); b.box(red, -w - 0.55, 4.2, 0.9, 0.5, 8.4, 2.4, { bevel: 0.03 }); for (const e of SIDES) { b.cyl(wh, -w - 0.55 + e * 0.27, 7.2, 0.9, 0.8, 0.8, 0.05, 32, { rz: PI2 }); for (let k = 0; k < 12; k++) b.box(dk, -w - 0.55 + e * 0.31, 7.2 + Math.cos(k * 0.5236) * 0.64, 0.9 + Math.sin(k * 0.5236) * 0.64, 0.02, 0.14, 0.05, { rx: k * 0.5236 }); b.box(dk, -w - 0.55 + e * 0.32, 7.38, 0.9, 0.02, 0.5, 0.06); b.box(dk, -w - 0.55 + e * 0.32, 7.2, 1.12, 0.02, 0.06, 0.6); }
+    b.box(wh, 0.6, H + 0.22, -L / 2 + 0.9, w * 2 + 2.4, 0.44, L + 2.8, { bevel: 0.04 }); b.box(red, 0.6, H + 0.22, 2.32, w * 2 + 2.42, 0.46, 0.08); b.box(red, -w - 0.55, 4.2, 0.9, 0.5, 8.4, 2.4, { bevel: 0.03 }); for (const e of SIDES) { b.cyl(wh, -w - 0.55 + e * 0.27, 7.2, 0.9, 0.8, 0.8, 0.05, 32, { rz: PI2 }); h.add(clockFace(1.56, '#f4f2ec', '#22262a'), -w - 0.55 + e * 0.31, 7.2, 0.9, e * PI2); }
     badge(h, -w - 0.55, 5.4, 2.13, 1.5); b.cyl(wh, w + 0.9, H / 2, 1.7, 0.16, 0.16, H, 18); name(h, H + 0.85, 2.0, { bg: 'rgba(0,0,0,0)', fg: '#c23a2b', back: null }); for (let i = 0; i < 4; i++) b.box(night(), 0, H - 0.02, 1.4 - i * (L / 4), w * 1.4, 0.04, 0.12);
   },
   /** Workshop hall: steel frames, a saw-tooth roof and a crane beam. */
@@ -130,7 +130,7 @@ const HOUSES: Record<Exclude<HouseKind, 'dome' | 'court'>, (h: House) => void> =
     for (let i = 0; i <= n; i++) { const z = 0.2 - ((L + 0.2) * i) / n; for (const s of SIDES) { b.cyl(iron, s * w, H / 2, z, 0.07, 0.055, H, 12); b.torus(iron, s * (w - 0.42), H - 0.42, z, 0.4, 0.025, 14, { rz: s > 0 ? 0 : PI2 }, PI2); } b.box(iron, 0, H, z, w * 2 + 1.6, 0.12, 0.08); } for (const s of SIDES) { b.box(gl, s * w, (H + 0.8) / 2, -L / 2, 0.03, H - 0.8, L); for (let z = 0.9; z > -L - 0.3; z -= 0.32) b.box(pale, s * (w + 0.8), H - 0.13, z, 0.05, 0.34, 0.2); } b.box(gl, 0, (H + 0.8) / 2, -L, w * 2, H - 0.8, 0.04);
     gable(h, snowy('metal', 0x46605a), pale, w + 0.7, H + 0.06, H + 1.3, -L - 0.4, 1.1, 0.2); for (let x = -w; x <= w; x += 0.32) b.box(pale, x, H - 0.1, 1.06, 0.2, 0.34, 0.05); name(h, H + 0.36, 0.98, { bg: '#2f4a42', fg: '#fff1d0', w: 4.2, back: iron });
     const X = w + 1.55, Z = -0.6; b.box(br, X, 3.6, Z, 1.7, 7.2, 1.7); b.box(pale, X, 0.25, Z, 1.9, 0.5, 1.9, { bevel: 0.04 }); b.box(pale, X, 5.5, Z, 1.9, 0.2, 1.9, { bevel: 0.04 }); b.box(pale, X, 7.25, Z, 2.1, 0.26, 2.1, { bevel: 0.05 }); b.cyl(snowy('metal', 0x46605a), X, 8.4, Z, 1.42, 0.05, 2.1, 4, { ry: Math.PI / 4 }); b.sphere(gold(), X, 9.5, Z, 0.12, 12);
-    for (let k = 0; k < 4; k++) b.at(X, 0, Z, k * PI2, () => { b.cyl(lamp(0xfff3dc, 1.5), 0, 6.4, 0.86, 0.6, 0.6, 0.04, 30, { rx: PI2 }); b.torus(iron, 0, 6.4, 0.88, 0.62, 0.05, 30); for (let i = 0; i < 12; i++) b.box(iron, Math.sin(i * 0.5236) * 0.5, 6.4 + Math.cos(i * 0.5236) * 0.5, 0.89, 0.03, 0.1, 0.02, { rz: -i * 0.5236 }); b.box(iron, 0.1, 6.52, 0.9, 0.05, 0.34, 0.02, { rz: -0.6 }); b.box(iron, -0.12, 6.5, 0.9, 0.035, 0.48, 0.02, { rz: 0.5 }); b.box(M('wood', 0x3b2f29), 0, 3.4, 0.86, 0.5, 1.3, 0.05); }); for (let i = 0; i < 4; i++) b.cyl(night(), 0, H - 0.12, -0.8 - i * (L / 4), 0.24, 0.2, 0.06, 16); b.box(iron, 0, H - 0.07, -L / 2 + 0.1, 0.08, 0.06, L + 0.2);
+    for (let k = 0; k < 4; k++) b.at(X, 0, Z, k * PI2, () => { b.cyl(lamp(0xfff3dc, 1.5), 0, 6.4, 0.86, 0.6, 0.6, 0.04, 30, { rx: PI2 }); b.torus(iron, 0, 6.4, 0.88, 0.62, 0.05, 30); b.box(M('wood', 0x3b2f29), 0, 3.4, 0.86, 0.5, 1.3, 0.05); h.add(clockFace(1.18, '#fff6e0', '#2a2a28'), X + Math.sin(k * PI2) * 0.895, 6.4, Z + Math.cos(k * PI2) * 0.895, k * PI2); }); for (let i = 0; i < 4; i++) b.cyl(night(), 0, H - 0.12, -0.8 - i * (L / 4), 0.24, 0.2, 0.06, 16); b.box(iron, 0, H - 0.07, -L / 2 + 0.1, 0.08, 0.06, L + 0.2);
   },
 };
 
